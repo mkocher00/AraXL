@@ -131,6 +131,25 @@ package ara_pkg;
   typedef logic [$clog2(NrVInsn)-1:0] vid_t;
   typedef logic [ELEN-1:0] elen_t;
 
+  typedef logic        vxsat_e;
+  typedef logic [1:0]  vxrm_t;
+
+  localparam int unsigned NrHostsVrf  = `ifdef NR_HOSTS `NR_HOSTS `else 1 `endif;
+  localparam int unsigned HartBitsVrf = (NrHostsVrf > 1) ? $clog2(NrHostsVrf) : 0;
+
+  typedef logic [4+HartBitsVrf:0] vreg_t;
+
+  function automatic vreg_t phys_vreg(hart_id_t hart, logic [4:0] r);
+    logic [$bits(hart_id_t)+4:0] cat;
+    cat       = {hart, r};
+    phys_vreg = vreg_t'(cat);   // keeps {hart[HartBitsVrf-1:0], r}
+  endfunction
+
+  // Find the starting address of a vector register vid
+  function automatic logic [63:0] vaddr(vreg_t vid, int NrLanes);
+    vaddr = vid * (VLENB / NrLanes / 8 / NrHostsVrf);
+  endfunction
+
   //////////////////
   //  Operations  //
   //////////////////
@@ -287,8 +306,9 @@ package ara_pkg;
 
   typedef struct packed {
 
-    hart_id_t hart // 
-    
+    hart_id_t hart;
+    vxrm_t    vxrm;
+
 
     vid_t id; // ID of the vector instruction
 
@@ -304,13 +324,13 @@ package ara_pkg;
     logic scale_vl;
 
     // 1st vector register operand
-    logic [4:0] vs1;
+    vreg_t vs1;
     logic use_vs1;
     opqueue_conversion_e conversion_vs1;
     rvv_pkg::vew_e eew_vs1;
 
     // 2nd vector register operand
-    logic [4:0] vs2;
+    vreg_t vs2;
     logic use_vs2;
     opqueue_conversion_e conversion_vs2;
     rvv_pkg::vew_e eew_vs2;
@@ -331,7 +351,7 @@ package ara_pkg;
     logic is_stride_np2;
 
     // Destination vector register
-    logic [4:0] vd;
+    vreg_t vd;
     logic use_vd;
 
     // Effective length multiplier
@@ -936,9 +956,6 @@ package ara_pkg;
   ////// Fixed-Point //////
   /////////////////////////
 
-  typedef logic        vxsat_e;
-  typedef logic [1:0]  vxrm_t;
-
   typedef union packed {
     logic [0:0][7:0] w64;
     logic [1:0][3:0] w32;
@@ -969,11 +986,6 @@ package ara_pkg;
   // Each lane has eight VRF banks
   localparam int unsigned NrVRFBanksPerLane = 8;
 
-  // Find the starting address of a vector register vid
-  function automatic logic [63:0] vaddr(logic [4:0] vid, int NrLanes);
-    vaddr = vid * (VLENB / NrLanes / 8);
-  endfunction: vaddr
-
   // Differenciate between SLDU and ADDRGEN operands from opqueue
   typedef enum logic {
     ALU_SLDU     = 1'b0,
@@ -985,7 +997,7 @@ package ara_pkg;
   typedef struct packed {
     vid_t id; // ID of the vector instruction
 
-    logic [4:0] vs; // Vector register operand
+    vreg_t vs; // Vector register operand
 
     logic scale_vl; // Rescale vl taking into account the new and old EEW
 
@@ -1020,6 +1032,10 @@ package ara_pkg;
   typedef struct packed {
     vid_t id; // ID of the vector instruction
 
+  
+    hart_id_t hart;
+    vxrm_t    vxrm;
+
     ara_op_e op; // Operation
     logic vm;    // Masked instruction
 
@@ -1032,7 +1048,7 @@ package ara_pkg;
 
     vfu_e vfu; // VFU responsible for this instruction
 
-    logic [4:0] vd; // Vector destination register
+    vreg_t vd; // Vector destination register
     logic use_vd;
 
     logic swap_vs2_vd_op; // If asserted: vs2 is kept in MulFPU opqueue C, and vd_op in MulFPU A

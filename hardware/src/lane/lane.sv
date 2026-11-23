@@ -40,7 +40,7 @@ module lane import ara_pkg::*; import rvv_pkg::*; #(
     input  num_cluster_t                                   num_clusters_i,
     // Interface with the dispatcher
     output logic                                           vxsat_flag_o,
-    input  vxrm_t                                          alu_vxrm_i,
+
     output logic     [4:0]                                 fflags_ex_o,
     output logic                                           fflags_ex_valid_o,
     // Interface with the sequencer
@@ -377,7 +377,6 @@ module lane import ara_pkg::*; import rvv_pkg::*; #(
     .num_clusters_i       (num_clusters_i                         ),
     // Interface with Dispatcher
     .vxsat_flag_o         (vxsat_flag_o                           ),
-    .alu_vxrm_i           (alu_vxrm_i                             ),
     // Interface with CVA6
     .fflags_ex_o          (fflags_ex_o                            ),
     .fflags_ex_valid_o    (fflags_ex_valid_o                      ),

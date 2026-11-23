@@ -10,6 +10,7 @@
 
 module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     parameter  int  unsigned NrLanes = 0,
+    parameter  int  unsigned NrHosts = 2,
     parameter  type          vaddr_t = logic,  // Type used to address vector register file elements
     // CVA6 configuration
     parameter  config_pkg::cva6_cfg_t CVA6Cfg = cva6_config_pkg::cva6_cfg,
@@ -25,6 +26,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     parameter  type          axi_req_t    = logic,
     parameter  type          axi_resp_t   = logic,
     // Dependant parameters. DO NOT CHANGE!
+    localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1; // same as in mt_arbiter.sv
     localparam int  unsigned DataWidth    = $bits(elen_t),
     localparam type          strb_t       = logic [DataWidth/8-1:0]
   ) (
@@ -55,6 +57,8 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     output exception_t              addrgen_exception_o,
     output vlen_t                   addrgen_exception_vstart_o,
     output logic                    addrgen_fof_exception_o,
+    output logic      [HartIdW-1:0] load_complete_hart_o,
+    output logic      [HartIdW-1:0] store_complete_hart_o,
     // Interface with the lanes
     // Store unit operands
     input  elen_t     [NrLanes-1:0] stu_operand_i,
@@ -133,6 +137,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
 
   addrgen #(
     .NrLanes     (NrLanes     ),
+    .NrHosts     (NrHosts     ),
     .exception_t (exception_t ),
     .AxiDataWidth(AxiDataWidth),
     .AxiAddrWidth(AxiAddrWidth),
@@ -185,6 +190,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     .AxiDataWidth(AxiDataWidth),
     .axi_r_t     (axi_r_t     ),
     .NrLanes     (NrLanes     ),
+    .NrHosts     (NrHosts     ),
     .vaddr_t     (vaddr_t     )
   ) i_vldu (
     .clk_i                  (clk_i                     ),
@@ -202,6 +208,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     .pe_vinsn_running_i     (pe_vinsn_running_i        ),
     .pe_req_ready_o         (pe_req_ready_o[OffsetLoad]),
     .pe_resp_o              (pe_resp_o[OffsetLoad]     ),
+    .load_complete_hart_o   (load_complete_hart_o      ),
     // Interface with the address generator
     .axi_addrgen_req_i      (axi_addrgen_req           ),
     .axi_addrgen_req_valid_i(axi_addrgen_req_valid     ),
@@ -230,6 +237,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     .axi_w_t     (axi_w_t     ),
     .axi_b_t     (axi_b_t     ),
     .NrLanes     (NrLanes     ),
+    .NrHosts     (NrHosts     ),
     .vaddr_t     (vaddr_t     )
   ) i_vstu (
     .clk_i                  (clk_i                      ),
@@ -251,6 +259,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     .pe_vinsn_running_i     (pe_vinsn_running_i         ),
     .pe_req_ready_o         (pe_req_ready_o[OffsetStore]),
     .pe_resp_o              (pe_resp_o[OffsetStore]     ),
+    .store_complete_hart_o  (store_complete_hart_o      ),
     // Interface with the address generator
     .axi_addrgen_req_i      (axi_addrgen_req            ),
     .axi_addrgen_req_valid_i(axi_addrgen_req_valid      ),

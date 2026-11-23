@@ -44,7 +44,8 @@ module ara_macro import ara_pkg::*; import rvv_pkg::*; #(
     // Dependant parameters. DO NOT CHANGE!
     // Ara has NrLanes + 3 processing elements: each one of the lanes, the vector load unit, the
     // vector store unit, the slide unit, and the mask unit.
-    localparam int           unsigned NrPEs        = NrLanes + 4
+    localparam int           unsigned NrPEs        = NrLanes + 4,
+    localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1
   ) (
     // Clock and Reset
     input  logic              clk_i,
@@ -201,6 +202,11 @@ module ara_macro import ara_pkg::*; import rvv_pkg::*; #(
   `FF(acc_cons_en, acc_req_i.acc_req.acc_cons_en, '0, clk_i, rst_ni);
   `FF(store_pending_req, acc_req_i.acc_req.store_pending, '0, clk_i, rst_ni);
 
+   logic [HartIdW-1:0] ld_hart, st_hart, ff_hart;
+  `FF(ld_hart, acc_resp.acc_resp.ld_hart, '0, clk_i, rst_ni);
+  `FF(st_hart, acc_resp.acc_resp.st_hart, '0, clk_i, rst_ni);
+  `FF(ff_hart, acc_resp.acc_resp.ff_hart, '0, clk_i, rst_ni);
+
   always_comb begin
     //// Resp to CVA6
     acc_resp_o = acc_resp_out;
@@ -213,6 +219,9 @@ module ara_macro import ara_pkg::*; import rvv_pkg::*; #(
     acc_resp_o.acc_resp.store_pending = store_pending;
     acc_resp_o.acc_resp.fflags_valid = fflags_valid;
     acc_resp_o.acc_resp.fflags = fflags;
+    acc_resp_o.acc_resp.ld_hart = ld_hart;
+    acc_resp_o.acc_resp.st_hart = st_hart;
+    acc_resp_o.acc_resp.ff_hart = ff_hart;
 
     // Invalidation Interface
     acc_resp_o.acc_resp.inval_valid = inval_valid;

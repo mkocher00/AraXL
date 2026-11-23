@@ -41,6 +41,11 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
   id_cluster_t max_cluster_id; 
   assign max_cluster_id = (1 << num_clusters_i) - 1;
 
+
+  vreg_t vmask_phys;
+  assign vmask_phys = phys_vreg(pe_req.hart, 5'(VMASK));
+
+
   ////////////////////////////
   //  Register the request  //
   ////////////////////////////
@@ -242,6 +247,8 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
     if (pe_req_valid && pe_req_ready && !vinsn_running_d[pe_req.id]) begin
       // Populate the VFU request
       vfu_operation_d = '{
+        hart           : pe_req.hart,
+        vxrm           : pe_req.vxrm, 
         id             : pe_req.id,
         op             : pe_req.op,
         vm             : pe_req.vm,
@@ -335,7 +342,7 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
           // This vector instruction uses masks
           operand_request_i[MaskM] = '{
             id     : pe_req.id,
-            vs     : VMASK,
+            vs : vmask_phys
             eew    : pe_req.vtype.vsew,
             vtype  : pe_req.vtype,
             // Since this request goes outside of the lane, we might need to request an
@@ -418,7 +425,7 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
           // This vector instruction uses masks
           operand_request_i[MaskM] = '{
             id     : pe_req.id,
-            vs     : VMASK,
+            vs     : vmask_phys
             eew    : pe_req.vtype.vsew,
             vtype  : pe_req.vtype,
             // Since this request goes outside of the lane, we might need to request an
@@ -436,7 +443,7 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
           // This vector instruction uses masks
           operand_request_i[MaskM] = '{
             id     : pe_req.id,
-            vs     : VMASK,
+            vs     : vmask_phys
             eew    : pe_req.vtype.vsew,
             vtype  : pe_req.vtype,
             // Since this request goes outside of the lane, we might need to request an
@@ -492,7 +499,7 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
           // This vector instruction uses masks
           operand_request_i[MaskM] = '{
             id     : pe_req.id,
-            vs     : VMASK,
+            vs     : vmask_phys
             eew    : pe_req.vtype.vsew,
             vtype  : pe_req.vtype,
             // Since this request goes outside of the lane, we might need to request an
@@ -596,7 +603,7 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
           // This vector instruction uses masks
           operand_request_i[MaskM] = '{
             id     : pe_req.id,
-            vs     : VMASK,
+            vs     : vmask_phys
             eew    : pe_req.vtype.vsew,
             vtype  : pe_req.vtype,
             vstart : vfu_operation_d.vstart,
@@ -715,7 +722,7 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
 
           operand_request_i[MaskM] = '{
             id     : pe_req.id,
-            vs     : VMASK,
+            vs     : vmask_phys
             eew    : pe_req.vtype.vsew,
             vtype  : pe_req.vtype,
             // Since this request goes outside of the lane, we might need to request an

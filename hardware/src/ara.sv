@@ -43,7 +43,8 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     // Dependant parameters. DO NOT CHANGE!
     // Ara has NrLanes + 3 processing elements: each one of the lanes, the vector load unit, the
     // vector store unit, the slide unit, and the mask unit.
-    localparam int           unsigned NrPEs        = NrLanes + 4
+    localparam int           unsigned NrPEs        = NrLanes + 4,
+    localparam int           unsigned HartIdW      = (NrHosts > 1) ? $clog2(NrHosts) : 1
   ) (
     // Clock and Reset
     input  logic              clk_i,
@@ -115,6 +116,12 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     // eew (vstores) or the vtype.vsew (vslides), but this would
     // create confusion with the current naming convention
     logic scale_vl;
+
+    // Scalar host (hart) that issued this instruction
+    logic [HartIdW-1:0] hart;
+
+    // Fixed-point rounding mode sampled at issue time from the issuing hart's own vxrm
+    vxrm_t vxrm;
 
     // Mask vector register operand
     logic vm;
@@ -206,12 +213,12 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
   logic                         ara_req_ready;
   ara_resp_t                    ara_resp;
   logic                         ara_resp_valid;
-  logic                         ara_idle;
+  logic      [NrHosts-1:0]      ara_idle;
   // Interface with the VSTU
   logic                         core_st_pending;
-  logic                         load_complete;
-  logic                         store_complete;
   logic                         store_pending;
+  logic      [HartIdW-1:0]      load_complete_hart;
+  logic      [HartIdW-1:0]      store_complete_hart;
   // Interface with the lanes
   logic      [NrLanes-1:0][4:0] fflags_ex;
   logic      [NrLanes-1:0]      fflags_ex_valid;
@@ -251,7 +258,9 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     .core_st_pending_o (core_st_pending ),
     .load_complete_i   (load_complete   ),
     .store_complete_i  (store_complete  ),
-    .store_pending_i   (store_pending   )
+    .store_pending_i   (store_pending   ),
+    .load_complete_hart_i  (load_complete_hart  ),
+    .store_complete_hart_i (store_complete_hart )
   );
 
   /////////////////
@@ -289,8 +298,13 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
   elen_t     result_scalar;
   logic      result_scalar_valid;
 
+  // Wires to connect store/load complete signals to sequencer
+  logic store_complete_hart;
+  logic load_complete_hart;
+
   ara_sequencer #(
     .NrLanes           (NrLanes             ),
+    .NrHosts           (NrHosts             ),
     .exception_t       (exception_t         ),
     .ara_req_t         (ara_req_t           ),
     .ara_resp_t        (ara_resp_t          )
@@ -652,5 +666,11 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     $error(
       "[ara] The vector length must be greater or equal than the maximum size of a single vector element"
     );
+
+  if (VLENB / NrLanes / 8 < NrHosts)     
+    $error("[ara] VRF too small to split between harts");
+
+  if (NrHosts != NrHostsVrf)             
+    $error("[ara] NrHosts != NR_HOSTS used by vaddr()")
 
 endmodule : ara

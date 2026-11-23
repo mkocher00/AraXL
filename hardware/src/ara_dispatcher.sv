@@ -21,7 +21,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     // Ariane configuration
     parameter config_pkg::cva6_cfg_t   CVA6Cfg = cva6_config_pkg::cva6_cfg,
     localparam type                    xlen_t = logic [CVA6Cfg.XLEN-1:0],
-    localparam int unsigned            HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1, // must be the same formula in mt_arbiter.sv
+    localparam int unsigned            HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1, // must be the same formula as in mt_arbiter.sv
     
     parameter type                     accelerator_req_t = logic,
     parameter type                     accelerator_resp_t = logic,
@@ -48,9 +48,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     // Interface with the lanes
     input  logic              [NrLanes-1:0][4:0] fflags_ex_i,
     input  logic              [NrLanes-1:0]      fflags_ex_valid_i,
-    // Rounding mode is shared between all lanes
     input  logic              [NrLanes-1:0]      vxsat_flag_i,
-    output vxrm_t             [NrLanes-1:0]      alu_vxrm_o,
     // Interface with the Vector Store Unit
     output logic                                 core_st_pending_o,
     input  logic                                 load_complete_i,
@@ -440,12 +438,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     is_config            = 1'b0;
     ignore_zero_vl_check = 1'b0;
 
-    // Saturation in any lane will raise vxsat flag. Events now go through p_vxsat_wb.
-    // vxsat_d |= |vxsat_flag_i; 
-    // Fixed-point rounding mode is applied to all lanes
-    for (int lane = 0; lane < NrLanes; lane++) alu_vxrm_o[lane] = vxrm_q;
-    // Rounding mode is shared between all lanes
-    for (int lane = 0; lane < NrLanes; lane++) acc_resp_o.fflags |= fflags_ex_i[lane];
+  
     // Special states
     case (state_q)
       // Is Ara idle?

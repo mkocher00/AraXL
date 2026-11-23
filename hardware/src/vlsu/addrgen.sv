@@ -9,6 +9,7 @@
 
 module addrgen import ara_pkg::*; import rvv_pkg::*; #(
     parameter int  unsigned NrLanes      = 0,
+    parameter int  unsigned NrHosts      = 2, 
     // AXI Interface parameters
     parameter int  unsigned AxiDataWidth = 0,
     parameter int  unsigned AxiAddrWidth = 0,
@@ -75,6 +76,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
   // The address generation process interacts with another process, that
   // generates the AXI requests. They interact through the following signals.
   typedef struct packed {
+    hart_id_t hart;
     axi_addr_t addr;
     vlen_t len;
     elen_t stride;

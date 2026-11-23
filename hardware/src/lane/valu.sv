@@ -25,7 +25,7 @@ module valu import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::idx_width;
     input  num_cluster_t                 num_clusters_i,
     // Interface with Dispatcher
     output logic                         vxsat_flag_o,
-    input  vxrm_t                        alu_vxrm_i,
+    input hart_id_t [NrLanes-1:0]        vxsat_hart_i,
     // Interface with the lane sequencer
     input  vfu_operation_t               vfu_operation_i,
     input  logic                         vfu_operation_valid_i,
@@ -352,7 +352,7 @@ module valu import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::idx_width;
       .valid_i     (valu_valid              ),
       .op_i        (vinsn_issue_q.op        ),
       .vew_i       (vinsn_issue_q.vtype.vsew),
-      .vxrm_i      (alu_vxrm_i              ),
+      .vxrm_i      (vinsn_issue_q.vxrm      ),
       .r_o         (r                       )
     );
   end else begin
@@ -382,7 +382,7 @@ module valu import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::idx_width;
     .op_i              (vinsn_issue_q.op                                                ),
     .vew_i             (vinsn_issue_q.vtype.vsew                                        ),
     .vxsat_o           (alu_vxsat                                                       ),
-    .vxrm_i            (alu_vxrm_i                                                      ),
+    .vxrm_i            (vinsn_issue_q.vxrm                                              ),
     .rm                (r                                                               ),
     .result_o          (valu_result                                                     )
   );

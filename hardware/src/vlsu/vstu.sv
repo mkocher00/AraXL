@@ -15,6 +15,7 @@
 
 module vstu import ara_pkg::*; import rvv_pkg::*; #(
     parameter  int  unsigned NrLanes = 0,
+    parameter  int  unsigned NrHosts = 2,
     parameter  type          vaddr_t = logic,  // Type used to address vector register file elements
     // AXI Interface parameters
     parameter  int  unsigned AxiDataWidth = 0,
@@ -24,7 +25,8 @@ module vstu import ara_pkg::*; import rvv_pkg::*; #(
     // Dependant parameters. DO NOT CHANGE!
     localparam int           DataWidth    = $bits(elen_t),
     localparam type          strb_t       = logic[DataWidth/8-1:0],
-    localparam type          axi_addr_t   = logic [AxiAddrWidth-1:0]
+    localparam type          axi_addr_t   = logic [AxiAddrWidth-1:0],
+    localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1 // same as in mt_arbiter.sv
   )(
     input  logic                           clk_i,
     input  logic                           rst_ni,
@@ -45,6 +47,7 @@ module vstu import ara_pkg::*; import rvv_pkg::*; #(
     input  logic             [NrVInsn-1:0] pe_vinsn_running_i,
     output logic                           pe_req_ready_o,
     output pe_resp_t                       pe_resp_o,
+    output logic             [HartIdW-1:0] store_complete_hart_o,
     // Interface with the address generator
     input  addrgen_axi_req_t               axi_addrgen_req_i,
     input  logic                           axi_addrgen_req_valid_i,
@@ -159,6 +162,7 @@ module vstu import ara_pkg::*; import rvv_pkg::*; #(
 
   // Interface with the main sequencer
   pe_resp_t pe_resp;
+  assign store_complete_hart_o = vinsn_commit.hart;
 
   // Remaining bytes of the current instruction in the issue phase
   vlen_t issue_cnt_d, issue_cnt_q;
