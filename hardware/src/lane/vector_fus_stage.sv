@@ -27,11 +27,13 @@ module vector_fus_stage import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg
     input  id_cluster_t                       cluster_id_i,
     input  num_cluster_t                      num_clusters_i,
     // Interface with Dispatcher
-    output logic                              vxsat_flag_o,
-    input  vxrm_t                             alu_vxrm_i,
+    // Saturation flag, one bit per hart (the ALU and the MFPU can saturate for different harts
+    // in the same cycle). The fixed-point rounding mode travels with each instruction (vxrm).
+    output logic       [MaxNrHosts-1:0]       vxsat_flag_o,
     // Interface with CVA6
     output logic           [4:0]              fflags_ex_o,
     output logic                              fflags_ex_valid_o,
+    output hart_id_t                          fflags_ex_hart_o,
     // Interface with the lane sequencer
     input  vfu_operation_t                    vfu_operation_i,
     input  logic                              vfu_operation_valid_i,
@@ -93,9 +95,14 @@ module vector_fus_stage import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg
   logic mfpu_mask_ready;
   assign mask_ready_o = alu_mask_ready | mfpu_mask_ready;
 
-  // saturation selection
-  logic alu_vxsat, mfpu_vxsat;
-  assign vxsat_flag_o = mfpu_vxsat | alu_vxsat;
+  // saturation selection: route each unit's flag to the hart of the instruction that raised it
+  logic     alu_vxsat, mfpu_vxsat;
+  hart_id_t alu_vxsat_hart, mfpu_vxsat_hart;
+  always_comb begin : p_vxsat
+    vxsat_flag_o = '0;
+    if (alu_vxsat)  vxsat_flag_o[alu_vxsat_hart]  = 1'b1;
+    if (mfpu_vxsat) vxsat_flag_o[mfpu_vxsat_hart] = 1'b1;
+  end
 
   //////////////////
   //  Vector ALU  //
@@ -113,7 +120,7 @@ module vector_fus_stage import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg
     .num_clusters_i       (num_clusters_i                 ),
     // Interface with Dispatcher
     .vxsat_flag_o         (alu_vxsat                      ),
-    .alu_vxrm_i           (alu_vxrm_i                     ),
+    .vxsat_hart_o         (alu_vxsat_hart                 ),
     // Interface with the lane sequencer
     .vfu_operation_i      (vfu_operation_i                ),
     .vfu_operation_valid_i(vfu_operation_valid_i          ),
@@ -167,10 +174,11 @@ module vector_fus_stage import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg
     .num_clusters_i       (num_clusters_i                  ),
     // Interface with Dispatcher
     .mfpu_vxsat_o         (mfpu_vxsat                      ),
-    .mfpu_vxrm_i          (alu_vxrm_i                      ),
+    .mfpu_vxsat_hart_o    (mfpu_vxsat_hart                 ),
     // Interface with CVA6
     .fflags_ex_o          (fflags_ex_o                     ),
     .fflags_ex_valid_o    (fflags_ex_valid_o               ),
+    .fflags_ex_hart_o     (fflags_ex_hart_o                ),
     // Interface with the lane sequencer
     .vfu_operation_i      (vfu_operation_i                 ),
     .vfu_operation_valid_i(vfu_operation_valid_i           ),

@@ -9,8 +9,12 @@
 
 module ara_testharness #(
     parameter int unsigned NrCores      = 0,
+    // Number of vector units: NrCores (multicore) or 1 (multithreading, shared by all cores)
+    parameter int unsigned NrVecCores   = NrCores,
     // Number of word-interleaved L2 banks. Must be a power of two.
     parameter int unsigned NrL2Banks    = NrCores,
+    // Multi-program: core h boots at DRAM base + h * HartBootStride (0: one shared program)
+    parameter logic [63:0] HartBootStride = '0,
     // Ara-specific parameters
     parameter int unsigned NrLanes      = 0,
     parameter int unsigned NrClusters   = 0,
@@ -73,7 +77,9 @@ module ara_testharness #(
 
   ara_soc #(
     .NrCores     (NrCores      ),
+    .NrVecCores  (NrVecCores   ),
     .NrL2Banks   (NrL2Banks    ),
+    .HartBootStride(HartBootStride),
     .NrLanes     (NrLanes      ),
     .NrClusters  (NrClusters   ),
     .AxiAddrWidth(AxiAddrWidth ),
@@ -144,6 +150,23 @@ module ara_testharness #(
   // The last point implies that the function should fence() to let all the vector stores finish,
   // and also depend on the scalar returned value if the last vector instruction is of this type.
 
+  // Probe points. In multithreading mode, the (shared) vector unit lives in the multithreading
+  // system and the performance counters are taken from host 0. "Ara idle" means idle for all harts.
+`ifdef MULTITHREAD
+  `define TH_VECTOR i_ara_soc.gen_mt.i_mt_system.i_vector_unit
+  `define TH_HOST0  i_ara_soc.gen_mt.i_mt_system.gen_host[0].i_host
+`else
+  `define TH_VECTOR i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector
+  `define TH_HOST0  i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_host
+`endif
+`ifndef USE_CLUSTER
+  `define TH_ACC_REQ_VALID `TH_VECTOR.i_ara.acc_req_i.acc_req.req_valid
+  `define TH_ARA_IDLE      (&`TH_VECTOR.i_ara.ara_idle)
+`else
+  `define TH_ACC_REQ_VALID `TH_VECTOR.i_ara_cluster.p_cluster[0].i_ara_macro.acc_req_i.acc_req.req_valid
+  `define TH_ARA_IDLE      (&`TH_VECTOR.i_ara_cluster.p_cluster[0].i_ara_macro.i_ara.ara_idle)
+`endif
+
   logic [63:0] runtime_cnt_d, runtime_cnt_q;
   logic [63:0] runtime_buf_d, runtime_buf_q;
   logic runtime_cnt_en_d, runtime_cnt_en_q;
@@ -162,20 +185,16 @@ module ara_testharness #(
     runtime_cnt_en_d = runtime_cnt_en_q;
     // If disabled
     if (!runtime_cnt_en_q)
-      // Start only if the software allowed the enable and we detect the first V instruction 
-`ifndef USE_CLUSTER
-      runtime_cnt_en_d = i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara.acc_req_i.acc_req.req_valid & cnt_en_mask;
-`else
-      runtime_cnt_en_d = i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara_cluster.p_cluster[0].i_ara_macro.acc_req_i.acc_req.req_valid & cnt_en_mask;
-`endif 
+      // Start only if the software allowed the enable and we detect the first V instruction
+      runtime_cnt_en_d = `TH_ACC_REQ_VALID & cnt_en_mask;
 
     // If enabled
     if (runtime_cnt_en_q)
       // Stop counting only if the software disabled the counter and Ara returned idle
 `ifndef USE_CLUSTER
-      runtime_cnt_en_d = cnt_en_mask | ~i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara.ara_idle;
+      runtime_cnt_en_d = cnt_en_mask | ~`TH_ARA_IDLE;
 `else
-      runtime_cnt_en_d = cnt_en_mask & ~i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara_cluster.p_cluster[0].i_ara_macro.i_ara.ara_idle;
+      runtime_cnt_en_d = cnt_en_mask & ~`TH_ARA_IDLE;
 `endif
   end
 
@@ -196,24 +215,12 @@ module ara_testharness #(
     runtime_to_be_updated_d = runtime_to_be_updated_q;
 
     // Assert the update flag upon a new valid vector instruction
-  `ifndef USE_CLUSTER
-    if (!runtime_to_be_updated_q && i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara.acc_req_i.acc_req.req_valid) begin
-  `else 
-    if (!runtime_to_be_updated_q && i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara_cluster.p_cluster[0].i_ara_macro.acc_req_i.acc_req.req_valid) begin
-  `endif
+    if (!runtime_to_be_updated_q && `TH_ACC_REQ_VALID) begin
       runtime_to_be_updated_d = 1'b1;
     end
 
     // Update the internal runtime and reset the update flag
-    `ifndef USE_CLUSTER
-    if (runtime_to_be_updated_q           &&
-        i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara.ara_idle &&
-        !i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara.acc_req_i.acc_req.req_valid) begin
-    `else
-    if (runtime_to_be_updated_q           &&
-        i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara_cluster.p_cluster[0].i_ara_macro.i_ara.ara_idle &&
-        !i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara_cluster.p_cluster[0].i_ara_macro.acc_req_i.acc_req.req_valid) begin
-    `endif
+    if (runtime_to_be_updated_q && `TH_ARA_IDLE && !`TH_ACC_REQ_VALID) begin
       runtime_buf_d = runtime_cnt_q;
       runtime_to_be_updated_d = 1'b0;
     end
@@ -256,26 +263,18 @@ module ara_testharness #(
     dcache_stall_cnt_d = dcache_stall_cnt_q;
     icache_stall_cnt_d = icache_stall_cnt_q;
     sb_full_cnt_d      = sb_full_cnt_q;
-    if (runtime_cnt_en_q && i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_host.i_ariane.gen_perf_counter.perf_counters_i.l1_dcache_miss_i)
+    if (runtime_cnt_en_q && `TH_HOST0.i_ariane.gen_perf_counter.perf_counters_i.l1_dcache_miss_i)
       dcache_stall_cnt_d += 1;
-    if (runtime_cnt_en_q && i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_host.i_ariane.gen_perf_counter.perf_counters_i.l1_icache_miss_i)
+    if (runtime_cnt_en_q && `TH_HOST0.i_ariane.gen_perf_counter.perf_counters_i.l1_icache_miss_i)
       icache_stall_cnt_d += 1;
-    if (runtime_cnt_en_q && i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_host.i_ariane.gen_perf_counter.perf_counters_i.sb_full_i)
+    if (runtime_cnt_en_q && `TH_HOST0.i_ariane.gen_perf_counter.perf_counters_i.sb_full_i)
       sb_full_cnt_d      += 1;
   end
 
   // Update logic
   always_comb begin
     // Update the internal runtime and reset the update flag
-`ifndef USE_CLUSTER
-    if (runtime_to_be_updated_q           &&
-        i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara.ara_idle &&
-        !i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara.acc_req_i.acc_req.req_valid) begin
-`else
-    if (runtime_to_be_updated_q           &&
-        i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara_cluster.p_cluster[0].i_ara_macro.i_ara.ara_idle &&
-        !i_ara_soc.gen_ara_system[0].gen_cva6_ara.i_system.i_vector.i_ara_cluster.p_cluster[0].i_ara_macro.acc_req_i.acc_req.req_valid) begin
-`endif
+    if (runtime_to_be_updated_q && `TH_ARA_IDLE && !`TH_ACC_REQ_VALID) begin
       dcache_stall_buf_d = dcache_stall_cnt_q;
       icache_stall_buf_d = icache_stall_cnt_q;
       sb_full_buf_d      = sb_full_cnt_q;
@@ -314,4 +313,9 @@ module ara_testharness #(
 
 
 `endif
+
+`undef TH_VECTOR
+`undef TH_HOST0
+`undef TH_ACC_REQ_VALID
+`undef TH_ARA_IDLE
 endmodule : ara_testharness

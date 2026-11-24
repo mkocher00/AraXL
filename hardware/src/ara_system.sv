@@ -189,7 +189,6 @@ module ara_system import axi_pkg::*; import ara_pkg::*; #(
     .scan_data_i   (1'b0               ),
     .scan_data_o   (/* Unused */       ),
     .acc_req_i     (acc_req            ),
-    .req_hart_i    ('0                 ),
     .acc_resp_o    (acc_resp           ),
     .axi_req_o     (vec_axi_req        ),
     .axi_resp_i    (vec_axi_resp       ),

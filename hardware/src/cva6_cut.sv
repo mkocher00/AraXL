@@ -40,16 +40,29 @@ module cva6_cut import ara_pkg::*; import rvv_pkg::*; #(
         //// Response signals
         logic                                 req_ready;
         logic                                 resp_valid;
-        // Metadata
-        logic                                 store_pending;
-        logic                                 store_complete;
-        logic                                 load_complete;
-        logic [4:0]                           fflags;
-        logic                                 fflags_valid;
+        // Metadata (load/store complete, store pending, fflags and their per-hart vectors).
+        // These are level/pulse signals that bypass the response handshake: they are registered
+        // every cycle, together, so that the per-hart vectors stay aligned with the legacy bits.
+        acc_to_cva6_t                         sideband;
         // Invalidation interface
         logic                                 inval_valid;
         logic [63:0]                          inval_addr;
     } cva6_cut_t;
+
+    // Overwrite the sideband fields of `base` with the ones of `sb`
+    function automatic acc_to_cva6_t with_sideband(acc_to_cva6_t base, acc_to_cva6_t sb);
+        with_sideband = base;
+        with_sideband.acc_resp.load_complete    = sb.acc_resp.load_complete;
+        with_sideband.acc_resp.store_complete   = sb.acc_resp.store_complete;
+        with_sideband.acc_resp.store_pending    = sb.acc_resp.store_pending;
+        with_sideband.acc_resp.fflags_valid     = sb.acc_resp.fflags_valid;
+        with_sideband.acc_resp.fflags           = sb.acc_resp.fflags;
+        with_sideband.acc_resp.load_complete_h  = sb.acc_resp.load_complete_h;
+        with_sideband.acc_resp.store_complete_h = sb.acc_resp.store_complete_h;
+        with_sideband.acc_resp.store_pending_h  = sb.acc_resp.store_pending_h;
+        with_sideband.acc_resp.fflags_valid_h   = sb.acc_resp.fflags_valid_h;
+        with_sideband.acc_resp.fflags_h         = sb.acc_resp.fflags_h;
+    endfunction : with_sideband
 
     cva6_cut_t cva6_cuts [NrCuts:0];
 
@@ -102,26 +115,18 @@ module cva6_cut import ara_pkg::*; import rvv_pkg::*; #(
             .data_o (cva6_cuts[NrCuts-cut-1].inval_addr      )
         );
 
-        `FF(cva6_cuts[NrCuts-cut-1].load_complete  , cva6_cuts[NrCuts-cut].load_complete  , '0, clk_i, rst_ni);
-        `FF(cva6_cuts[NrCuts-cut-1].store_complete , cva6_cuts[NrCuts-cut].store_complete , '0, clk_i, rst_ni);
-        `FF(cva6_cuts[NrCuts-cut-1].store_pending  , cva6_cuts[NrCuts-cut].store_pending  , '0, clk_i, rst_ni);
-        `FF(cva6_cuts[NrCuts-cut-1].fflags_valid   , cva6_cuts[NrCuts-cut].fflags_valid   , '0, clk_i, rst_ni);
-        `FF(cva6_cuts[NrCuts-cut-1].fflags         , cva6_cuts[NrCuts-cut].fflags         , '0, clk_i, rst_ni);
-        
+        `FF(cva6_cuts[NrCuts-cut-1].sideband, cva6_cuts[NrCuts-cut].sideband, '0, clk_i, rst_ni);
+
         `FF(cva6_cuts[cut+1].acc_cons_en       , cva6_cuts[cut].acc_cons_en       , '0, clk_i, rst_ni);
         `FF(cva6_cuts[cut+1].store_pending_req , cva6_cuts[cut].store_pending_req , '0, clk_i, rst_ni);
     end
 
     always_comb begin
         //// Resp to CVA6
-        acc_resp_o                         = cva6_cuts[0].acc_resp;
+        acc_resp_o                         = with_sideband(cva6_cuts[0].acc_resp,
+                                                           cva6_cuts[0].sideband);
         acc_resp_o.acc_resp.req_ready      = cva6_cuts[0].req_ready;
         acc_resp_o.acc_resp.resp_valid     = cva6_cuts[0].resp_valid;
-        acc_resp_o.acc_resp.load_complete  = cva6_cuts[0].load_complete;
-        acc_resp_o.acc_resp.store_complete = cva6_cuts[0].store_complete;
-        acc_resp_o.acc_resp.store_pending  = cva6_cuts[0].store_pending;
-        acc_resp_o.acc_resp.fflags_valid   = cva6_cuts[0].fflags_valid;
-        acc_resp_o.acc_resp.fflags         = cva6_cuts[0].fflags;
         acc_resp_o.acc_resp.inval_valid    = cva6_cuts[0].inval_valid;
         acc_resp_o.acc_resp.inval_addr     = cva6_cuts[0].inval_addr;
 
@@ -139,11 +144,7 @@ module cva6_cut import ara_pkg::*; import rvv_pkg::*; #(
         cva6_cuts[NrCuts].acc_resp       = acc_resp_i;
         cva6_cuts[NrCuts].req_ready      = acc_resp_i.acc_resp.req_ready;
         cva6_cuts[NrCuts].resp_valid     = acc_resp_i.acc_resp.resp_valid;
-        cva6_cuts[NrCuts].load_complete  = acc_resp_i.acc_resp.load_complete;
-        cva6_cuts[NrCuts].store_complete = acc_resp_i.acc_resp.store_complete;
-        cva6_cuts[NrCuts].store_pending  = acc_resp_i.acc_resp.store_pending;
-        cva6_cuts[NrCuts].fflags_valid   = acc_resp_i.acc_resp.fflags_valid;
-        cva6_cuts[NrCuts].fflags         = acc_resp_i.acc_resp.fflags;
+        cva6_cuts[NrCuts].sideband       = acc_resp_i;
         cva6_cuts[NrCuts].inval_valid    = acc_resp_i.acc_resp.inval_valid;
         cva6_cuts[NrCuts].inval_addr     = acc_resp_i.acc_resp.inval_addr;
 

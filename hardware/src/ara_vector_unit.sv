@@ -44,9 +44,8 @@ module ara_vector_unit import axi_pkg::*; import ara_pkg::*; #(
     input  logic                  scan_enable_i,
     input  logic                  scan_data_i,
     output logic                  scan_data_o,
-    // Accelerator port, behind the arbiter
+    // Accelerator port, behind the arbiter. The issuing hart travels in acc_req_i.acc_req.hart.
     input  cva6_to_acc_t          acc_req_i,
-    input  logic [HartIdW-1:0]    req_hart_i,    // issuing hart, valid with acc_req_i
     output acc_to_cva6_t          acc_resp_o,
     // Memory, with a thread tag per transaction
     output ara_axi_req_t          axi_req_o,
@@ -55,16 +54,17 @@ module ara_vector_unit import axi_pkg::*; import ara_pkg::*; #(
     output logic [HartIdW-1:0]    axi_ar_hart_o
   );
 
-  // PLACEHOLDER thread tag: hart of the most recently accepted instruction
-  logic [HartIdW-1:0] last_hart_q;
-  always_ff @(posedge clk_i or negedge rst_ni) begin : p_last_hart
-    if (!rst_ni)
-      last_hart_q <= '0;
-    else if (acc_req_i.acc_req.req_valid && acc_resp_o.acc_resp.req_ready)
-      last_hart_q <= req_hart_i;
-  end
-  assign axi_aw_hart_o = last_hart_q;
-  assign axi_ar_hart_o = last_hart_q;
+  // Thread tag of each memory transaction. The address generator writes the hart of the vector
+  // instruction that generated a burst into the AXI user field of its AR/AW, and the global
+  // load/store path (shuffle stage, GLSU, align stage, cuts) forwards the AR/AW user field
+  // untouched, so the tag is valid together with ar_valid/aw_valid at this boundary.
+  // W follows AW in order, R/B are steered back by the demux of the multithreading system.
+  // All transactions keep the same AXI ID, so that responses remain in order across harts.
+  assign axi_aw_hart_o = HartIdW'(axi_req_o.aw.user);
+  assign axi_ar_hart_o = HartIdW'(axi_req_o.ar.user);
+
+  if (NrHosts > 1 && $bits(axi_req_o.ar.user) < HartIdW)
+    $error("[ara_vector_unit] The AXI user field is too narrow to carry the hart tag.");
 
 `ifndef USE_CLUSTER
 

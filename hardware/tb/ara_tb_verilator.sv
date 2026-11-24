@@ -8,6 +8,11 @@
 
 module ara_tb_verilator #(
     parameter int unsigned NrCores    = `NR_CORES,
+`ifdef NR_VEC_CORES
+    parameter int unsigned NrVecCores = `NR_VEC_CORES,
+`else
+    parameter int unsigned NrVecCores = `NR_CORES,
+`endif
     parameter int unsigned NrLanes    = `NR_LANES,
     parameter int unsigned NrClusters = `NR_CLUSTERS
   )(
@@ -23,6 +28,8 @@ module ara_tb_verilator #(
   localparam AxiAddrWidth          = 64;
   localparam AxiWideDataWidth      = 32 * NrLanes * NrClusters;
   localparam ClusterAxiDataWidth   = 32 * NrLanes;
+  // Multithreading: the vector AXI traffic carries the hart tag in its user field
+  localparam AxiUserWidth          = (NrVecCores < NrCores && NrCores > 2) ? $clog2(NrCores) : 1;
 
   /*********
    *  DUT  *
@@ -30,6 +37,8 @@ module ara_tb_verilator #(
 
   ara_testharness #(
     .NrCores     (NrCores         ),
+    .NrVecCores  (NrVecCores      ),
+    .AxiUserWidth(AxiUserWidth    ),
     .NrLanes     (NrLanes         ),
     .NrClusters  (NrClusters      ),
     .AxiAddrWidth(AxiAddrWidth    ),

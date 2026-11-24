@@ -26,7 +26,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     parameter  type          axi_req_t    = logic,
     parameter  type          axi_resp_t   = logic,
     // Dependant parameters. DO NOT CHANGE!
-    localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1; // same as in mt_arbiter.sv
+    localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1, // same as in mt_arbiter.sv
     localparam int  unsigned DataWidth    = $bits(elen_t),
     localparam type          strb_t       = logic [DataWidth/8-1:0]
   ) (
@@ -47,6 +47,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     output logic                    load_complete_o,
     output logic                    store_complete_o,
     output logic                    store_pending_o,
+    output logic      [NrHosts-1:0] store_pending_h_o,      // per-hart pending vector stores
     // Interface with the sequencer
     input  pe_req_t                 pe_req_i,
     input  logic                    pe_req_valid_i,
@@ -252,6 +253,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     .axi_b_ready_o          (axi_req.b_ready            ),
     // Interface with the dispatcher
     .store_pending_o        (store_pending_o            ),
+    .store_pending_h_o      (store_pending_h_o          ),
     .store_complete_o       (store_complete_o           ),
     // Interface with the main sequencer
     .pe_req_i               (pe_req_i                   ),

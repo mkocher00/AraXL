@@ -55,6 +55,8 @@ module ara_multithreading_system import ara_pkg::*; #(
     parameter type system_axi_w_t              = logic,
     parameter type system_axi_req_t            = logic,
     parameter type system_axi_resp_t           = logic,
+    // Host h boots at boot_addr_i + h * HostBootStride (0: all the hosts boot the same program)
+    parameter logic [63:0] HostBootStride      = '0,
     localparam int unsigned HartIdW            = (NrHosts > 1) ? $clog2(NrHosts) : 1
   ) (
     input  logic                             clk_i,
@@ -112,7 +114,7 @@ module ara_multithreading_system import ara_pkg::*; #(
     ) i_host (
       .clk_i        (clk_i              ),
       .rst_ni       (rst_ni             ),
-      .boot_addr_i  (boot_addr_i        ),
+      .boot_addr_i  (boot_addr_i + 64'(h) * HostBootStride),
       .hart_id_i    (3'(h)              ), // each host gets a unique hart ID, used for thread tags
       .scan_enable_i(1'b0               ),
       .scan_data_i  (1'b0               ),
@@ -126,9 +128,8 @@ module ara_multithreading_system import ara_pkg::*; #(
     );
   end : gen_host
 
-  cva6_to_acc_t       shared_to_acc;
+  cva6_to_acc_t       shared_to_acc;    // carries the thread tag in acc_req.hart
   acc_to_cva6_t       shared_from_acc;
-  logic [HartIdW-1:0] shared_req_hart;
 
   mt_arbiter #(
     .NrHosts      (NrHosts      ),
@@ -184,7 +185,6 @@ module ara_multithreading_system import ara_pkg::*; #(
     .scan_data_i  (1'b0             ),
     .scan_data_o  (/* Unconnected */),
     .acc_req_i    (shared_to_acc    ),
-    .req_hart_i   (shared_req_hart  ),
     .acc_resp_o   (shared_from_acc  ),
     .axi_req_o    (vec_axi_req      ),
     .axi_resp_i   (vec_axi_resp     ),

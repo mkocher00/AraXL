@@ -40,6 +40,7 @@ module vstu import ara_pkg::*; import rvv_pkg::*; #(
     output logic                           axi_b_ready_o,
     // Interface with the dispatcher
     output logic                           store_pending_o,
+    output logic             [NrHosts-1:0] store_pending_h_o,  // a store of hart h is in flight
     output logic                           store_complete_o,
     // Interface with the main sequencer
     input  pe_req_t                        pe_req_i,
@@ -130,6 +131,17 @@ module vstu import ara_pkg::*; import rvv_pkg::*; #(
   logic vinsn_queue_empty;
   assign vinsn_queue_empty = (vinsn_queue_q.commit_cnt == '0);
   assign store_pending_o   = !vinsn_queue_empty;
+
+  // Per-hart pending stores: the queue holds commit_cnt instructions starting at commit_pnt.
+  // CVA6 waits on its own store_pending at a fence, so it must not see the other harts' stores.
+  always_comb begin : p_store_pending_h
+    store_pending_h_o = '0;
+    for (int unsigned i = 0; i < VInsnQueueDepth; i++) begin
+      automatic int unsigned slot = (vinsn_queue_q.commit_pnt + i) % VInsnQueueDepth;
+      if (i < vinsn_queue_q.commit_cnt)
+        store_pending_h_o[HartIdW'(vinsn_queue_q.vinsn[slot].hart)] = 1'b1;
+    end
+  end
 
   // Do we have a vector instruction ready to be issued?
   pe_req_t vinsn_issue_d, vinsn_issue_q;

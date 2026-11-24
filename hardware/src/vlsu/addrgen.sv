@@ -281,7 +281,8 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
             // Unit-strided loads/stores trigger incremental AXI bursts.
             is_burst: (pe_req_q.op inside {VLE, VSE}),
             use_eew1 : pe_req_q.use_eew1,
-            vl_cluster : pe_req_q.vl_cluster
+            vl_cluster : pe_req_q.vl_cluster,
+            hart    : pe_req_q.hart
           };
           addrgen_req_valid = 1'b1;
 
@@ -311,7 +312,8 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
           // Unit-strided loads/stores trigger incremental AXI bursts.
           is_burst: 1'b0,
           use_eew1 : pe_req_q.use_eew1,
-          vl_cluster : pe_req_q.vl_cluster
+          vl_cluster : pe_req_q.vl_cluster,
+          hart    : pe_req_q.hart
         };
         addrgen_req_valid = 1'b1;
 
@@ -798,6 +800,13 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
         end
       end
     endcase
+
+    // Multithreading: tag every AR/AW with the hart that issued the vector instruction. The
+    // user field travels untouched through the global load/store path up to the
+    // multithreading system, which steers the transaction to the right host with it.
+    // (The AXI ID stays constant: Ara relies on in-order responses across all its bursts.)
+    axi_ar_o.user = axi_addrgen_q.hart;
+    axi_aw_o.user = axi_addrgen_q.hart;
   end: axi_addrgen
 
   always_ff @(posedge clk_i or negedge rst_ni) begin

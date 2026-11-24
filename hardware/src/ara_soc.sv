@@ -31,6 +31,9 @@ module ara_soc import axi_pkg::*; import ara_pkg::*; #(
     // Number of L2 banks the address space is word-interleaved across.
     // Must be a power of two. Defaults to one bank per core.
     parameter  int           unsigned NrL2Banks    = NrCores,
+    // Multi-program: core h boots at DRAMBase + h * HartBootStride, so that every core runs its
+    // own program, linked in its own slice of the L2. 0: all the cores boot the same program.
+    parameter  logic         [63:0]   HartBootStride = '0,
     // Dependant parameters. DO NOT CHANGE!
     localparam type                   axi_data_t    = logic [AxiDataWidth-1:0],
     localparam type                   axi_strb_t    = logic [AxiDataWidth/8-1:0],
@@ -668,6 +671,11 @@ module ara_soc import axi_pkg::*; import ara_pkg::*; #(
 
   `CVA6_TYPEDEF_EXCEPTION(exception_t, CVA6AraConfig)
 
+  // Multithreading: number of harts sharing one vector unit, and the width of the thread tag.
+  // Used by the CVA6_INTF_TYPEDEF_* macros below. In multicore mode every Ara has a single host.
+  localparam int unsigned NrHosts = MultiThread ? NrCores : 1;
+  localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1;
+
   // Standard interface
   `CVA6_INTF_TYPEDEF_ACC_REQ(accelerator_req_t, CVA6AraConfig, fpnew_pkg::roundmode_e)
   `CVA6_INTF_TYPEDEF_ACC_RESP(accelerator_resp_t, CVA6AraConfig, exception_t)
@@ -729,7 +737,8 @@ if (MultiThread) begin : gen_mt
     .system_axi_r_t     (system_r_chan_t      ),
     .system_axi_w_t     (system_w_chan_t      ),
     .system_axi_req_t   (system_req_t         ),
-    .system_axi_resp_t  (system_resp_t        )
+    .system_axi_resp_t  (system_resp_t        ),
+    .HostBootStride     (HartBootStride       )
   ) i_mt_system (
     .clk_i           (clk_i              ),
     .rst_ni          (rst_ni             ),
@@ -799,7 +808,7 @@ for (genvar hart_id = 0; hart_id < NrCores; hart_id++) begin : gen_ara_system
     i_system (
       .clk_i        (clk_i                    ),
       .rst_ni       (rst_ni                   ),
-      .boot_addr_i  (DRAMBase                 ), // start fetching from DRAM
+      .boot_addr_i  (DRAMBase + 64'(hart_id) * HartBootStride), // start fetching from DRAM
       .hart_id_i    (3'(hart_id)              ),
       .scan_enable_i(1'b0                     ),
       .scan_data_i  (1'b0                     ),
@@ -917,6 +926,14 @@ end
 
   if (NrVecCores != NrCores && NrVecCores != 1)
     $error("[ara_soc] NrVecCores must be NrCores (multicore) or 1 (multithreading).");
+
+  // The vector unit tags every AR/AW with the issuing hart in the AXI user field; the
+  // multithreading system steers the vector AXI traffic to the right host with it.
+  if (MultiThread && AxiUserWidth < HartIdW)
+    $error("[ara_soc] Multithreading needs AxiUserWidth >= $clog2(NrCores) to carry the hart tag.");
+
+  if (MultiThread && NrHosts != ara_pkg::NrHostsVrf)
+    $error("[ara_soc] Multithreading: define NR_HOSTS=NrCores (VRF split, see ara_pkg::vaddr).");
 
   if (NrL2Banks == 0 || (NrL2Banks & (NrL2Banks - 1)) != 0)
     $error("[ara_soc] NrL2Banks must be a power of two.");

@@ -59,7 +59,16 @@ static inline void * baremetal_atomic_malloc(int incr)
 inline void * baremetal_malloc(int incr)
 {
     extern char l2_alloc_base;   /* Set by linker */
-    static char *heap_end = 0;
+#if NR_CORES > 1
+    // One program on several cores: the heap pointer is shared by all of them. CVA6's
+    // write-through D$ is not coherent and a fence does not invalidate it, so a cacheable pointer
+    // goes stale in the other cores' D$ and they hand out overlapping blocks. It lives in the
+    // non-cacheable window (arch.link.ld).
+    extern char *l2_heap_end;     /* 0 at reset */
+#else
+    // Single-core program (also every program of a multi-program run): its own heap pointer
+    static char *l2_heap_end = 0;
+#endif
 
     uintptr_t aligned;
     char *result;
@@ -67,16 +76,16 @@ inline void * baremetal_malloc(int incr)
     mutex_lock_acquire();
 
     /* First call: initialize heap */
-    if (!heap_end)
-        heap_end = &l2_alloc_base;
+    if (!l2_heap_end)
+        l2_heap_end = &l2_alloc_base;
 
     /* Align current heap pointer */
-    aligned = ALIGN_UP((uintptr_t)heap_end, ALIGNMENT);
+    aligned = ALIGN_UP((uintptr_t)l2_heap_end, ALIGNMENT);
 
     result = (char *)aligned;
 
     /* Move heap past allocated block */
-    heap_end = result + incr;
+    l2_heap_end = result + incr;
 
     mutex_lock_release();
 

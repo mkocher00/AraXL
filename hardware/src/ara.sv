@@ -216,14 +216,51 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
   logic      [NrHosts-1:0]      ara_idle;
   // Interface with the VSTU
   logic                         core_st_pending;
+  logic                         load_complete;
+  logic                         store_complete;
   logic                         store_pending;
   logic      [HartIdW-1:0]      load_complete_hart;
   logic      [HartIdW-1:0]      store_complete_hart;
   // Interface with the lanes
   logic      [NrLanes-1:0][4:0] fflags_ex;
   logic      [NrLanes-1:0]      fflags_ex_valid;
-  logic      [NrLanes-1:0]      vxsat_flag;
-  vxrm_t     [NrLanes-1:0]      alu_vxrm;
+  hart_id_t  [NrLanes-1:0]      fflags_ex_hart;
+  logic      [NrLanes-1:0][MaxNrHosts-1:0] vxsat_flag;
+
+  ///////////////////////////////////
+  //  Per-hart sideband (to CVA6)  //
+  ///////////////////////////////////
+
+  // Every unit tags the events it produces with the hart of the vector instruction that caused
+  // them. Here they are turned into one bit (or flag field) per hart, so that events of
+  // different harts in the same cycle never collide, and the demux to the hosts is stateless.
+  logic [NrHosts-1:0]      load_complete_h, store_complete_h, store_pending_h;
+  logic [NrHosts-1:0][4:0] fflags_h;
+  logic [NrHosts-1:0]      fflags_valid_h;
+  logic [NrHosts-1:0]      vxsat_h;
+
+  always_comb begin : p_sideband_h
+    load_complete_h  = '0;
+    store_complete_h = '0;
+    fflags_h         = '0;
+    fflags_valid_h   = '0;
+    vxsat_h          = '0;
+    // The VLDU and the VSTU complete at most one instruction per cycle each
+    if (load_complete)  load_complete_h [load_complete_hart]  = 1'b1;
+    if (store_complete) store_complete_h[store_complete_hart] = 1'b1;
+    // The lanes are not in lockstep: each lane can raise flags for a different hart
+    for (int unsigned l = 0; l < NrLanes; l++) begin
+      if (fflags_ex_valid[l]) begin
+        fflags_h      [HartIdW'(fflags_ex_hart[l])] |= fflags_ex[l];
+        fflags_valid_h[HartIdW'(fflags_ex_hart[l])]  = 1'b1;
+      end
+      for (int unsigned h = 0; h < NrHosts; h++)
+        vxsat_h[h] |= vxsat_flag[l][h];
+    end
+  end
+
+  // Ara does not use CVA6's MMU interface
+  assign acc_resp_o.acc_mmu_req = '0;
 
   ara_dispatcher #(
     .NrLanes           (NrLanes             ),
@@ -249,18 +286,15 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     .ara_resp_i        (ara_resp        ),
     .ara_resp_valid_i  (ara_resp_valid  ),
     .ara_idle_i        (ara_idle        ),
-    // Interface with the lanes
-    .vxsat_flag_i      (vxsat_flag      ),
-    .alu_vxrm_o        (alu_vxrm        ),
-    .fflags_ex_i       (fflags_ex       ),
-    .fflags_ex_valid_i (fflags_ex_valid ),
-    // Interface with the Vector Store Unit
+    // Interface with the lanes (per-hart)
+    .vxsat_h_i         (vxsat_h         ),
+    .fflags_h_i        (fflags_h        ),
+    .fflags_valid_h_i  (fflags_valid_h  ),
+    // Interface with the Vector Load/Store Unit (per-hart)
     .core_st_pending_o (core_st_pending ),
-    .load_complete_i   (load_complete   ),
-    .store_complete_i  (store_complete  ),
-    .store_pending_i   (store_pending   ),
-    .load_complete_hart_i  (load_complete_hart  ),
-    .store_complete_hart_i (store_complete_hart )
+    .load_complete_h_i (load_complete_h ),
+    .store_complete_h_i(store_complete_h),
+    .store_pending_h_i (store_pending_h )
   );
 
   /////////////////
@@ -298,9 +332,7 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
   elen_t     result_scalar;
   logic      result_scalar_valid;
 
-  // Wires to connect store/load complete signals to sequencer
-  logic store_complete_hart;
-  logic load_complete_hart;
+
 
   ara_sequencer #(
     .NrLanes           (NrLanes             ),
@@ -413,9 +445,9 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
       .num_clusters_i                  (num_clusters_i                      ),
       // Interface with the dispatcher
       .vxsat_flag_o                    (vxsat_flag[lane]                    ),
-      .alu_vxrm_i                      (alu_vxrm[lane]                      ),
       .fflags_ex_o                     (fflags_ex[lane]                     ),
       .fflags_ex_valid_o               (fflags_ex_valid[lane]               ),
+      .fflags_ex_hart_o                (fflags_ex_hart[lane]                ),
       // Interface with the sequencer
       .pe_req_i                        (pe_req                              ),
       .pe_req_valid_i                  (pe_req_valid                        ),
@@ -486,6 +518,7 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
 
   vlsu #(
     .NrLanes     (NrLanes     ),
+    .NrHosts     (NrHosts     ),
     .exception_t (exception_t ),
     .AxiDataWidth(AxiDataWidth),
     .AxiAddrWidth(AxiAddrWidth),
@@ -511,9 +544,12 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     .idx_completed_sync_i       (idx_completed_sync_i                                  ),
     // Interface with the dispatcher
     .core_st_pending_i          (core_st_pending                                       ),
+    .load_complete_hart_o       (load_complete_hart                                    ),
+    .store_complete_hart_o      (store_complete_hart                                   ),
     .load_complete_o            (load_complete                                         ),
     .store_complete_o           (store_complete                                        ),
     .store_pending_o            (store_pending                                         ),
+    .store_pending_h_o          (store_pending_h                                       ),
     // Interface with the sequencer
     .pe_req_i                   (pe_req                                                ),
     .pe_req_valid_i             (pe_req_valid                                          ),
@@ -671,6 +707,6 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     $error("[ara] VRF too small to split between harts");
 
   if (NrHosts != NrHostsVrf)             
-    $error("[ara] NrHosts != NR_HOSTS used by vaddr()")
+    $error("[ara] NrHosts != NR_HOSTS used by vaddr()");
 
 endmodule : ara

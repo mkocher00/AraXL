@@ -6,6 +6,13 @@
 // CVA6 - Accelerator interfaces //
 ///////////////////////////////////
 
+// Multithreading: the expanding scope must define `HartIdW` (width of a hart/thread tag).
+//  - acc_req.hart / acc_resp.hart tag the instruction and its (in-order) response.
+//  - The *_h vectors are the per-hart sideband (one bit per hart, index = hart id). They are
+//    collision-free (several harts can complete/raise flags in the same cycle), so the demux to the
+//    hosts (mt_arbiter) is stateless. The legacy single-bit fields are the OR over all harts and are
+//    what a single host (NrHosts == 1, no arbiter) consumes directly.
+
 // Accelerator - CVA6's
 `define CVA6_INTF_TYPEDEF_ACC_REQ(accelerator_req_t, CVA6Cfg, roundmode_e) \
   typedef struct packed {                                                  \
@@ -29,9 +36,11 @@
     logic [CVA6Cfg.XLEN-1:0]           result;                               \
     logic [CVA6Cfg.TRANS_ID_BITS-1:0]  trans_id;                             \
     logic [HartIdW-1:0]                hart;                                 \
-    logic [HartIdW-1:0]                ld_hart;                              \
-    logic [HartIdW-1:0]                st_hart;                              \
-    logic [HartIdW-1:0]                ff_hart;                              \
+    logic [(1<<HartIdW)-1:0]           load_complete_h;                      \
+    logic [(1<<HartIdW)-1:0]           store_complete_h;                     \
+    logic [(1<<HartIdW)-1:0]           store_pending_h;                      \
+    logic [(1<<HartIdW)-1:0]           fflags_valid_h;                       \
+    logic [(1<<HartIdW)-1:0][4:0]      fflags_h;                             \
     exception_t                        exception;                            \
     logic                              store_pending;                        \
     logic                              store_complete;                       \

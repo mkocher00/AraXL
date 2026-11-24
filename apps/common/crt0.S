@@ -30,6 +30,15 @@
 .weak stvec_handler
 .weak rvtest_init
 
+// Address of a weak symbol, through the GOT: an undefined weak symbol is 0, which is out of
+// PC-relative reach when the program is not linked at 0x80000000 (multi-program, core > 0)
+.macro la_weak reg, sym
+    .option push
+    .option pic
+    la \reg, \sym
+    .option pop
+.endm
+
 _start:
     // Initialize global pointer
     .option push
@@ -89,7 +98,7 @@ reset_vector:
     csrwi   medeleg, 0
     csrwi   mideleg, 0
     // If an stvec_handler is defined, delegate exceptions to it
-    la t0, stvec_handler
+    la_weak t0, stvec_handler
     beqz t0, 1f
     csrw stvec, t0
     li t0, (1 << CAUSE_LOAD_PAGE_FAULT) |  \
@@ -112,13 +121,18 @@ reset_vector:
     csrsi   mcounteren, 1
     csrsi   scounteren, 1
     // Call the RISC-V Test initialization function, if it exists
-    la t0, rvtest_init
+    la_weak t0, rvtest_init
     beqz t0, 1f
     jalr t0
 1:  // Return to _eoc
     la      ra, _eoc
     // Call main
+#if defined(MP_HARTS) && MP_HARTS > 1
+    // Multi-program: every program is a single-core program, it runs as core 0
+    li      a0, 0
+#else
     csrr    a0, mhartid
+#endif
     la      t0, main
     csrw    mepc, t0
     mret
@@ -126,7 +140,7 @@ reset_vector:
     .align 2
 trap_vector:
     // Jump to the mtvec_handler, if it exists
-    la t5, mtvec_handler
+    la_weak t5, mtvec_handler
     beqz t5, 1f
     jr t5
 1:  csrr a0, mcause
@@ -134,9 +148,24 @@ trap_vector:
 
     .align 2
 _eoc:
-    la t0, eoc_address_reg
+#if defined(MP_HARTS) && MP_HARTS > 1
+    // Multi-program: the first write to the EOC register ends the simulation, so only the last
+    // program to finish writes it, with the OR of the exit codes of all the programs
+    la      t0, mp_exit_code
+    amoor.d.aqrl  zero, a0, (t0)
+    la      t0, mp_done_cnt
+    li      t1, 1
+    amoadd.w.aqrl t1, t1, (t0)
+    li      t2, MP_HARTS - 1
+    beq     t1, t2, 2f
+    // Wait for the other programs (busy loop: the programs run in U-mode, where wfi is illegal)
+1:  j       1b
+2:  la      t0, mp_exit_code
+    amoor.d.aqrl  a0, zero, (t0)
+#endif
+3:  la t0, eoc_address_reg
     sd a0, 0(t0)
-    jal x0, _eoc
+    jal x0, 3b
 
     .align 2
 _fail:

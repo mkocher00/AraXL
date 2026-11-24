@@ -35,6 +35,16 @@ include rivec.mk
 APPS := $(patsubst $(APPS_DIR)/%/main.c,%,$(wildcard $(APPS_DIR)/*/main.c))
 # Number of cores
 nr_cores ?= 1
+# Multi-program: every core of the hardware runs its own program (hardware/Makefile multi_program=1).
+# mp_harts = number of cores of the hardware, mp_hart = core that runs this program. The program
+# is a normal single-core program, linked into the L2 slice of that core.
+mp_harts ?= 1
+mp_hart  ?= 0
+ifneq ($(mp_harts), 1)
+DEFINES += -DMP_HARTS=$(mp_harts)
+# The hardware has one L2 bank per core by default
+nr_l2_banks ?= $(mp_harts)
+endif
 # Number of word-interleaved L2 banks. Must match hardware/Makefile's
 # nr_l2_banks, which defaults the same way: usable L2 scales with it.
 nr_l2_banks ?= $(nr_cores)
@@ -65,7 +75,7 @@ all: apps_binaries riscv_tests rivec_binaries
 linker_script: $(COMMON_DIR)/script/align_sections.sh $(ROOT_DIR)/../../config/$(config).mk
 	chmod +x $(COMMON_DIR)/script/align_sections.sh
 	rm -f $(COMMON_DIR)/link.ld && cp $(COMMON_DIR)/arch.link.ld $(COMMON_DIR)/link.ld
-	$(COMMON_DIR)/script/align_sections.sh $(nr_lanes) $(nr_clusters) $(nr_l2_banks) $(COMMON_DIR)/link.ld
+	$(COMMON_DIR)/script/align_sections.sh $(nr_lanes) $(nr_clusters) $(nr_l2_banks) $(COMMON_DIR)/link.ld $(mp_hart) $(mp_harts)
 
 # Make all applications
 $(APPS): % : bin/% $(APPS_DIR)/Makefile $(shell find common -type f)

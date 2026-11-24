@@ -45,17 +45,15 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     input  ara_resp_t                            ara_resp_i,
     input  logic                                 ara_resp_valid_i,
     input  logic              [NrHosts-1:0]      ara_idle_i,
-    // Interface with the lanes
-    input  logic              [NrLanes-1:0][4:0] fflags_ex_i,
-    input  logic              [NrLanes-1:0]      fflags_ex_valid_i,
-    input  logic              [NrLanes-1:0]      vxsat_flag_i,
-    // Interface with the Vector Store Unit
+    // Interface with the lanes, one entry per hart
+    input  logic              [NrHosts-1:0]      vxsat_h_i,         // a fixed-point op saturated
+    input  logic              [NrHosts-1:0][4:0] fflags_h_i,        // FP exception flags
+    input  logic              [NrHosts-1:0]      fflags_valid_h_i,
+    // Interface with the Vector Load/Store Unit, one entry per hart
     output logic                                 core_st_pending_o,
-    input  logic                                 load_complete_i,
-    input  logic                                 store_complete_i,
-    input  logic                                 store_pending_i,
-    input  logic              [HartIdW-1:0]      load_complete_hart_i,   // hart of the load the VLSU completes
-    input  logic              [HartIdW-1:0]      store_complete_hart_i   // hart of the store the VLSU completes
+    input  logic              [NrHosts-1:0]      load_complete_h_i,
+    input  logic              [NrHosts-1:0]      store_complete_h_i,
+    input  logic              [NrHosts-1:0]      store_pending_h_i
   );
 
   import cf_math_pkg::idx_width;
@@ -68,13 +66,24 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
   //////////////////////////////
   // Multithreading extension //
   //////////////////////////////
-  logic [HartIdW-1:0] hart;   // hart of the request at the head
-  assign hart = acc_req_i.req_valid ? HartIdW'(acc_req_i.hart) : '0;
+  // Hart of the request at the head. With a single host there is no arbiter and CVA6 does not
+  // drive acc_req.hart, so it must not be used to index the per-hart state.
+  logic [HartIdW-1:0] hart;
+  assign hart = (NrHosts > 1 && acc_req_i.req_valid) ? HartIdW'(acc_req_i.hart) : '0;
 
-  if ($bits(acc_req_i.hart)  != HartIdW) 
+  // One-hot of the head hart, to address the per-hart sideband
+  logic [NrHosts-1:0] hart_oh;
+  always_comb begin
+    hart_oh       = '0;
+    hart_oh[hart] = 1'b1;
+  end
+
+  if ($bits(acc_req_i.hart)  != HartIdW)
     $error("acc_req.hart width mismatch");
-  if ($bits(acc_resp_o.hart) != HartIdW) 
+  if ($bits(acc_resp_o.hart) != HartIdW)
     $error("acc_resp.hart width mismatch");
+  if ($bits(acc_resp_o.load_complete_h) < NrHosts)
+    $error("acc_resp per-hart sideband narrower than NrHosts");
 
 
   ////////////
@@ -200,11 +209,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
 
   // Some bookkeeping must outlive the head request
   logic [HartIdW-1:0] wait_hart_d, wait_hart_q;  // hart that triggered WAIT_IDLE
-  logic [HartIdW-1:0] sat_hart_d,  sat_hart_q;   // last hart that issued a saturating op
-  logic [HartIdW-1:0] fp_hart_d,   fp_hart_q;    // last hart that issued an FP op
   `FF(wait_hart_q, wait_hart_d, '0)
-  `FF(sat_hart_q,  sat_hart_d,  '0)
-  `FF(fp_hart_q,   fp_hart_d,   '0)
 
   always_ff @(posedge clk_i or negedge rst_ni) begin : p_hart_state_ff
     if (!rst_ni) begin
@@ -259,12 +264,13 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     eew_valid_h_d        = eew_valid_h_q;  
     eew_valid_h_d[hart]  = eew_valid_d;
   end
-  // calculates the next value of the per-hart vxsat. Lane events are asynchronous
+  // Next value of the per-hart vxsat: CSR access by the head hart, plus the saturation events
+  // that the lanes report for each hart (asynchronous to the head request).
   always_comb begin : p_vxsat_wb
     vxsat_h_d       = vxsat_h_q;
     vxsat_h_d[hart] = vxsat_d;                  // CSR write by the head hart
-    if (|vxsat_flag_i) 
-      vxsat_h_d[sat_hart_q] = vxsat_e'(1'b1);   // lane event happened
+    for (int h = 0; h < NrHosts; h++)
+      if (vxsat_h_i[h]) vxsat_h_d[h] = vxsat_e'(1'b1);
   end
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -316,20 +322,13 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
   // If the vslideup offset is greater than vl_q, the vslideup has no effects
   logic null_vslideup;
 
-  // Pipeline the VLSU's load and store complete signals, for timing reasons
-  logic load_complete_q;
-  logic store_complete_q;
+  // Pipeline the VLSU's load and store complete signals (one bit per hart), for timing reasons.
+  // An illegal memory instruction completes immediately, for the head hart.
+  logic [NrHosts-1:0] load_complete_q;
+  logic [NrHosts-1:0] store_complete_q;
   logic illegal_insn_load, illegal_insn_store;
-  `FF(load_complete_q, load_complete_i || illegal_insn_load, 1'b0)
-  `FF(store_complete_q, store_complete_i || illegal_insn_store, 1'b0)
-
-  // Tags for the registered completion pulse. An illegal one belongs 
-  // to the head hart of the cycle they were decoded in.
-  logic [HartIdW-1:0] ld_hart_d, st_hart_d, ld_hart_q, st_hart_q;
-  assign ld_hart_d = illegal_insn_load  ? hart : load_complete_hart_i;
-  assign st_hart_d = illegal_insn_store ? hart : store_complete_hart_i;
-  `FF(ld_hart_q, ld_hart_d, '0)
-  `FF(st_hart_q, st_hart_d, '0)
+  `FF(load_complete_q,  load_complete_h_i  | (illegal_insn_load  ? hart_oh : '0), '0)
+  `FF(store_complete_q, store_complete_h_i | (illegal_insn_store ? hart_oh : '0), '0)
 
   // NP2 Slide support
   logic is_stride_np2;
@@ -364,8 +363,6 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     state_d      = state_q;
 
     wait_hart_d  = wait_hart_q;
-    sat_hart_d   = sat_hart_q;
-    fp_hart_d    = fp_hart_q;
 
     eew_d        = eew_q;
     eew_valid_d  = eew_valid_q;
@@ -403,20 +400,22 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     acc_resp_o.req_ready  = 1'b0;
     acc_resp_o.resp_valid = 1'b0;
     acc_resp_o       = '{
-      hart          : hart,       
-      ld_hart       : ld_hart_q,
-      st_hart       : st_hart_q,
-      ff_hart       : fp_hart_q,
+      hart          : hart,        // echo of the tag of the request being answered
       trans_id      : acc_req_i.trans_id,
-      load_complete : load_zero_vl | load_complete_q,
-      store_complete: store_zero_vl | store_complete_q,
-      store_pending : store_pending_i,
-      fflags_valid  : |fflags_ex_valid_i,
       default       : '0
     };
 
-    // fflags
-    for (int lane = 0; lane < NrLanes; lane++) acc_resp_o.fflags |= fflags_ex_i[lane];
+    // Per-hart sideband. The completions are finalized at the end of the decoder, once the
+    // zero-vl memory operations are known.
+    for (int h = 0; h < NrHosts; h++) begin
+      acc_resp_o.store_pending_h[h] = store_pending_h_i[h];
+      acc_resp_o.fflags_valid_h[h]  = fflags_valid_h_i[h];
+      acc_resp_o.fflags_h[h]        = fflags_h_i[h];
+    end
+    // Legacy fields (OR over the harts): consumed directly by a single host
+    acc_resp_o.store_pending = |store_pending_h_i;
+    acc_resp_o.fflags_valid  = |fflags_valid_h_i;
+    for (int h = 0; h < NrHosts; h++) acc_resp_o.fflags |= fflags_h_i[h];
 
     ara_req_d = '{
       hart         : hart,
@@ -3382,29 +3381,24 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
       !ignore_zero_vl_check && !acc_resp_o.exception.valid) begin
       // If we are acknowledging a memory operation, we must tell Ariane that the memory
       // operation was resolved (to decrement its pending load/store counter)
-      // This can collide with the same signal from the vector load/store unit, so we must
-      // delay the zero_vl acknowledge by 1 cycle
-      acc_resp_o.req_ready  = ~((is_vload & load_complete_q) | (is_vstore & store_complete_q));
-      acc_resp_o.resp_valid = ~((is_vload & load_complete_q) | (is_vstore & store_complete_q));
+      // This can collide with the same signal from the vector load/store unit for the same hart,
+      // so we must delay the zero_vl acknowledge by 1 cycle
+      acc_resp_o.req_ready  = ~((is_vload & load_complete_q[hart]) | (is_vstore & store_complete_q[hart]));
+      acc_resp_o.resp_valid = ~((is_vload & load_complete_q[hart]) | (is_vstore & store_complete_q[hart]));
       ara_req_valid_d  = 1'b0;
-      load_zero_vl     = is_vload;
-      store_zero_vl    = is_vstore;
+      load_zero_vl     = is_vload  & ~load_complete_q[hart];
+      store_zero_vl    = is_vstore & ~store_complete_q[hart];
     end
 
-    acc_resp_o.load_complete  = load_zero_vl  | load_complete_q;
-    acc_resp_o.store_complete = store_zero_vl | store_complete_q;
-
-    // A registered pulse (VLSU or illegal) wins. Othr than that this is a zero-vl completion of the head hart
-    acc_resp_o.ld_hart = load_complete_q  ? ld_hart_q : hart;
-    acc_resp_o.st_hart = store_complete_q ? st_hart_q : hart;
-
-
-    // Remember who issued the last flag-producing op
-    if (is_decoding && ara_req_valid_d) begin
-      if (ara_req_d.op inside {[VSADDU:VNCLIPU], VSMUL}) sat_hart_d = hart;
-        if (instr.itype.opcode == riscv::OpcodeVec && (rvv_instruction_t'(instr.instr).varith_type.func3 inside {OPFVV, OPFVF})) 
-          fp_hart_d = hart;
+    // Load/store completions, one bit per hart: the (registered) VLSU or illegal-instruction
+    // completions, plus the zero-vl completion of the head hart. They never collide on a hart.
+    for (int h = 0; h < NrHosts; h++) begin
+      acc_resp_o.load_complete_h[h]  = load_complete_q[h]  | (load_zero_vl  & hart_oh[h]);
+      acc_resp_o.store_complete_h[h] = store_complete_q[h] | (store_zero_vl & hart_oh[h]);
     end
+    // Legacy fields (consumed directly by a single host)
+    acc_resp_o.load_complete  = load_zero_vl  | (|load_complete_q);
+    acc_resp_o.store_complete = store_zero_vl | (|store_complete_q);
 
 
     // The token must change at every new instruction

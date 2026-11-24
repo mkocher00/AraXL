@@ -125,12 +125,10 @@ module ara_macro import ara_pkg::*; import rvv_pkg::*; #(
   //// Response signals
   logic                                 req_ready;
   logic                                 resp_valid;
-  // Metadata
-  logic                                 store_pending;
-  logic                                 store_complete;
-  logic                                 load_complete;
-  logic [4:0]                           fflags;
-  logic                                 fflags_valid;
+  // Metadata: load/store complete, store pending, fflags and their per-hart vectors.
+  // Registered every cycle (they bypass the response handshake), as one unit so that the
+  // per-hart vectors stay aligned with the legacy bits.
+  acc_to_cva6_t                         sideband;
   // Invalidation interface
   logic                                 inval_valid;
   logic [63:0]                          inval_addr;
@@ -194,34 +192,27 @@ module ara_macro import ara_pkg::*; import rvv_pkg::*; #(
   );
 
    //`FF(trans_id, acc_resp.trans_id, '0, clk_i, rst_ni);
-  `FF(load_complete, acc_resp.acc_resp.load_complete, '0, clk_i, rst_ni);
-  `FF(store_complete, acc_resp.acc_resp.store_complete, '0, clk_i, rst_ni);
-  `FF(store_pending, acc_resp.acc_resp.store_pending, '0, clk_i, rst_ni);
-  `FF(fflags_valid, acc_resp.acc_resp.fflags_valid, '0, clk_i, rst_ni);
-  `FF(fflags, acc_resp.acc_resp.fflags, '0, clk_i, rst_ni);
+  `FF(sideband, acc_resp, '0, clk_i, rst_ni);
   `FF(acc_cons_en, acc_req_i.acc_req.acc_cons_en, '0, clk_i, rst_ni);
   `FF(store_pending_req, acc_req_i.acc_req.store_pending, '0, clk_i, rst_ni);
-
-   logic [HartIdW-1:0] ld_hart, st_hart, ff_hart;
-  `FF(ld_hart, acc_resp.acc_resp.ld_hart, '0, clk_i, rst_ni);
-  `FF(st_hart, acc_resp.acc_resp.st_hart, '0, clk_i, rst_ni);
-  `FF(ff_hart, acc_resp.acc_resp.ff_hart, '0, clk_i, rst_ni);
 
   always_comb begin
     //// Resp to CVA6
     acc_resp_o = acc_resp_out;
     acc_resp_o.acc_resp.req_ready = req_ready;
     acc_resp_o.acc_resp.resp_valid = resp_valid;
-    
+
     // MetaData
-    acc_resp_o.acc_resp.load_complete = load_complete;
-    acc_resp_o.acc_resp.store_complete = store_complete;
-    acc_resp_o.acc_resp.store_pending = store_pending;
-    acc_resp_o.acc_resp.fflags_valid = fflags_valid;
-    acc_resp_o.acc_resp.fflags = fflags;
-    acc_resp_o.acc_resp.ld_hart = ld_hart;
-    acc_resp_o.acc_resp.st_hart = st_hart;
-    acc_resp_o.acc_resp.ff_hart = ff_hart;
+    acc_resp_o.acc_resp.load_complete    = sideband.acc_resp.load_complete;
+    acc_resp_o.acc_resp.store_complete   = sideband.acc_resp.store_complete;
+    acc_resp_o.acc_resp.store_pending    = sideband.acc_resp.store_pending;
+    acc_resp_o.acc_resp.fflags_valid     = sideband.acc_resp.fflags_valid;
+    acc_resp_o.acc_resp.fflags           = sideband.acc_resp.fflags;
+    acc_resp_o.acc_resp.load_complete_h  = sideband.acc_resp.load_complete_h;
+    acc_resp_o.acc_resp.store_complete_h = sideband.acc_resp.store_complete_h;
+    acc_resp_o.acc_resp.store_pending_h  = sideband.acc_resp.store_pending_h;
+    acc_resp_o.acc_resp.fflags_valid_h   = sideband.acc_resp.fflags_valid_h;
+    acc_resp_o.acc_resp.fflags_h         = sideband.acc_resp.fflags_h;
 
     // Invalidation Interface
     acc_resp_o.acc_resp.inval_valid = inval_valid;

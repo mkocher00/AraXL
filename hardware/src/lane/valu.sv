@@ -25,7 +25,7 @@ module valu import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::idx_width;
     input  num_cluster_t                 num_clusters_i,
     // Interface with Dispatcher
     output logic                         vxsat_flag_o,
-    input hart_id_t [NrLanes-1:0]        vxsat_hart_i,
+    output hart_id_t                     vxsat_hart_o,   // hart of the instruction that saturated
     // Interface with the lane sequencer
     input  vfu_operation_t               vfu_operation_i,
     input  logic                         vfu_operation_valid_i,
@@ -367,8 +367,11 @@ module valu import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::idx_width;
 
   elen_t  valu_result;
   vxsat_t alu_vxsat, alu_vxsat_q, alu_vxsat_d;
+  // The saturation flag is registered with the hart of the instruction that produced it
+  hart_id_t alu_vxsat_hart_q;
 
-  assign alu_vxsat_d = alu_vxsat;
+  assign alu_vxsat_d  = alu_vxsat;
+  assign vxsat_hart_o = alu_vxsat_hart_q;
 
   simd_alu #(
     .FixPtSupport      (FixPtSupport                                                    )
@@ -863,6 +866,7 @@ module valu import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::idx_width;
       first_op_q              <= 1'b0;
       simd_red_cnt_max_q      <= '0;
       alu_vxsat_q             <= '0;
+      alu_vxsat_hart_q        <= '0;
       sldu_red_completed_q    <= 1'b0;
     end else begin
       issue_cnt_q             <= issue_cnt_d;
@@ -873,6 +877,7 @@ module valu import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::idx_width;
       first_op_q              <= first_op_d;
       simd_red_cnt_max_q      <= simd_red_cnt_max_d;
       alu_vxsat_q             <= alu_vxsat_d;
+      alu_vxsat_hart_q        <= vinsn_issue_q.hart;
       sldu_red_completed_q    <= sldu_red_completed_d;
     end
   end

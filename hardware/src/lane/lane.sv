@@ -39,10 +39,11 @@ module lane import ara_pkg::*; import rvv_pkg::*; #(
     input  id_cluster_t                                    cluster_id_i,
     input  num_cluster_t                                   num_clusters_i,
     // Interface with the dispatcher
-    output logic                                           vxsat_flag_o,
-
+    // Multithreading: the flags are tagged with the hart of the instruction that raised them
+    output logic     [MaxNrHosts-1:0]                      vxsat_flag_o,       // one bit per hart
     output logic     [4:0]                                 fflags_ex_o,
     output logic                                           fflags_ex_valid_o,
+    output hart_id_t                                       fflags_ex_hart_o,
     // Interface with the sequencer
     input  `STRUCT_PORT(pe_req_t)                          pe_req_i,
     input  logic                                           pe_req_valid_i,
@@ -380,6 +381,7 @@ module lane import ara_pkg::*; import rvv_pkg::*; #(
     // Interface with CVA6
     .fflags_ex_o          (fflags_ex_o                            ),
     .fflags_ex_valid_o    (fflags_ex_valid_o                      ),
+    .fflags_ex_hart_o     (fflags_ex_hart_o                       ),
     // Interface with the lane sequencer
     .vfu_operation_i      (vfu_operation                          ),
     .vfu_operation_valid_i(vfu_operation_valid                    ),

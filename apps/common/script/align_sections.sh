@@ -11,3 +11,8 @@ sed -i "s/ALIGNMENT/$ALIGNMENT/g" $4
 # Usable L2 spans every bank: the MEMORY LENGTH expression in arch.link.ld is
 # NRL2BANKS * L2NumWords * ALIGNMENT - 2048.
 sed -i "s/NRL2BANKS/$3/g" $4
+
+# Multi-program (optional): the program runs on core $5 (default 0) of $6 (default 1) cores and
+# is linked into the L2 slice of that core. MPHARTS first: MPHART is a prefix of it.
+sed -i "s/MPHARTS/${6:-1}/g" $4
+sed -i "s/MPHART/${5:-0}/g" $4

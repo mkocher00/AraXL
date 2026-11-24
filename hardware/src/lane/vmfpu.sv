@@ -31,10 +31,11 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
     input  num_cluster_t                 num_clusters_i,
     // Interface with Dispatcher
     output logic                         mfpu_vxsat_o,
-    input  vxrm_t                        mfpu_vxrm_i,
+    output hart_id_t                     mfpu_vxsat_hart_o, // hart of the saturating instruction
     // Interface with CVA6
     output logic           [4:0]         fflags_ex_o,
     output logic                         fflags_ex_valid_o,
+    output hart_id_t                     fflags_ex_hart_o,  // hart of the instruction raising them
     // Interface with the lane sequencer
     input  vfu_operation_t               vfu_operation_i,
     input  logic                         vfu_operation_valid_i,
@@ -313,9 +314,11 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
   strb_t  [3:0] vmul_simd_mask;
   vxsat_t [3:0] mfpu_vxsat;
   logic   [7:0] mfpu_vxsat_q, mfpu_vxsat_d;
+  hart_id_t     mfpu_vxsat_hart_q;
 
   // mfpu saturation calculation
-  assign mfpu_vxsat_o = |(mfpu_vxsat_q & result_queue_q[result_queue_read_pnt_q].be);
+  assign mfpu_vxsat_o      = |(mfpu_vxsat_q & result_queue_q[result_queue_read_pnt_q].be);
+  assign mfpu_vxsat_hart_o = mfpu_vxsat_hart_q;
 
   // Only for power-saving purposes
   // The pipeline inside the multipliers is passive and always enabled
@@ -323,6 +326,7 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
   elen_t vmul_simd_op_a_q, vmul_simd_op_b_q, vmul_simd_op_c_q;
   strb_t vmul_simd_mask_q;
   ara_op_e vmul_simd_op_q;
+  vxrm_t   vmul_simd_vxrm_q;
   elen_t [3:0] vmul_simd_op_a_q_gated;
   elen_t [3:0] vmul_simd_op_b_q_gated;
   elen_t [3:0] vmul_simd_op_c_q_gated;
@@ -347,6 +351,9 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
     gate_ff_en, gate_ff_clr, '0, clk_i_gated, rst_ni);
   `FFLARNC(vmul_simd_op_q, vinsn_issue_q.op,
     gate_ff_en, gate_ff_clr, ara_op_e'('0), clk_i_gated, rst_ni);
+  // Fixed-point rounding mode of the issuing instruction (per hart): it travels with the operands
+  `FFLARNC(vmul_simd_vxrm_q, vinsn_issue_q.vxrm,
+    gate_ff_en, gate_ff_clr, vxrm_t'('0), clk_i_gated, rst_ni);
   `FFLARNC(vmul_simd_in_valid_q, vmul_simd_in_valid,
     gate_ff_en, gate_ff_clr, '0, clk_i_gated, rst_ni);
 
@@ -426,7 +433,7 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
     .mask_i     (vmul_simd_mask_q_gated[EW64]  ),
     .op_i       (vmul_simd_op_q_gated[EW64]    ),
     .vxsat_o    (mfpu_vxsat[EW64]              ),
-    .vxrm_i     (mfpu_vxrm_i                   ),
+    .vxrm_i     (vmul_simd_vxrm_q              ),
     .result_o   (vmul_simd_result[EW64]        ),
     .mask_o     (vmul_simd_mask[EW64]          ),
     .valid_i    (vmul_simd_in_valid_q[EW64]    ),
@@ -448,7 +455,7 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
     .mask_i     (vmul_simd_mask_q_gated[EW32]  ),
     .op_i       (vmul_simd_op_q_gated[EW32]    ),
     .vxsat_o    (mfpu_vxsat[EW32]              ),
-    .vxrm_i     (mfpu_vxrm_i                   ),
+    .vxrm_i     (vmul_simd_vxrm_q              ),
     .result_o   (vmul_simd_result[EW32]        ),
     .mask_o     (vmul_simd_mask[EW32]          ),
     .valid_i    (vmul_simd_in_valid_q[EW32]    ),
@@ -471,7 +478,7 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
     .op_i       (vmul_simd_op_q_gated[EW16]    ),
     .result_o   (vmul_simd_result[EW16]        ),
     .vxsat_o    (mfpu_vxsat[EW16]              ),
-    .vxrm_i     (mfpu_vxrm_i                   ),
+    .vxrm_i     (vmul_simd_vxrm_q              ),
     .mask_o     (vmul_simd_mask[EW16]          ),
     .valid_i    (vmul_simd_in_valid_q[EW16]    ),
     .ready_o    (vmul_simd_in_ready[EW16]      ),
@@ -492,7 +499,7 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
     .mask_i     (vmul_simd_mask_q_gated[EW8]   ),
     .op_i       (vmul_simd_op_q_gated[EW8]     ),
     .vxsat_o    (mfpu_vxsat[EW8]               ),
-    .vxrm_i     (mfpu_vxrm_i                   ),
+    .vxrm_i     (vmul_simd_vxrm_q              ),
     .result_o   (vmul_simd_result[EW8]         ),
     .mask_o     (vmul_simd_mask[EW8]           ),
     .valid_i    (vmul_simd_in_valid_q[EW8]     ),
@@ -740,6 +747,7 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
   logic          vfpu_out_ready;
   logic          fflags_ex_valid_d, fflags_ex_valid_q;
   logic    [4:0] fflags_ex_d, fflags_ex_q;
+  hart_id_t      fflags_ex_hart_q;
 
   // In floating-point comparisons the tag is used as mask,
   // In unordered reductions the tag is used as ntr indicator.
@@ -1265,6 +1273,7 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
 
   assign fflags_ex_o       = fflags_ex_q;
   assign fflags_ex_valid_o = fflags_ex_valid_q;
+  assign fflags_ex_hart_o  = fflags_ex_hart_q;
 
 
   ///////////////
@@ -2226,6 +2235,7 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
       narrowing_select_out_q  <= 1'b0;
       fflags_ex_valid_q       <= 1'b0;
       fflags_ex_q             <= '0;
+      fflags_ex_hart_q        <= '0;
       simd_red_cnt_q          <= '0;
       mfpu_state_q            <= NO_REDUCTION;
       first_op_q              <= 1'b0;
@@ -2238,6 +2248,7 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
       intra_op_rx_cnt_q       <= '0;
       osum_issue_cnt_q        <= '0;
       mfpu_vxsat_q            <= '0;
+      mfpu_vxsat_hart_q       <= '0;
       clkgate_en_q            <= 1'b0;
       sldu_red_completed_q    <= 1'b0;
     end else begin
@@ -2248,6 +2259,8 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
       narrowing_select_out_q  <= narrowing_select_out_d;
       fflags_ex_valid_q       <= fflags_ex_valid_d;
       fflags_ex_q             <= fflags_ex_d;
+      // The FPU results being collected belong to the instruction in the processing stage
+      fflags_ex_hart_q        <= vinsn_processing_q.hart;
       simd_red_cnt_q          <= simd_red_cnt_d;
       mfpu_state_q            <= mfpu_state_d;
       first_op_q              <= first_op_d;
@@ -2260,6 +2273,8 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
       intra_op_rx_cnt_q       <= intra_op_rx_cnt_d;
       osum_issue_cnt_q        <= osum_issue_cnt_d;
       mfpu_vxsat_q            <= mfpu_vxsat_d;
+      // mfpu_vxsat_d is sampled from the multiplier output of the processing instruction
+      mfpu_vxsat_hart_q       <= vinsn_processing_q.hart;
       clkgate_en_q            <= clkgate_en_d;
       sldu_red_completed_q    <= sldu_red_completed_d;
     end

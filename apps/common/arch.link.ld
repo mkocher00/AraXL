@@ -9,9 +9,12 @@ ENTRY(_start)
    ALIGNMENT, substituted by align_sections.sh along with NRL2BANKS.
    The top 2 KB is reserved: tc_sram decodes only $clog2(L2NumWords) index
    bits, so the non-cacheable window at 0xBFFFF800 aliases onto exactly those
-   bytes and no section may be placed there. */
+   bytes and no section may be placed there.
+   Multi-program: the program of core MPHART (of MPHARTS cores) is linked into slice MPHART of
+   the L2, where that core boots (ara_tb.sv). Single program: MPHART = 0, MPHARTS = 1. */
 MEMORY {
-  L2 : ORIGIN = 0x80000000, LENGTH = NRL2BANKS * 1048576 * ALIGNMENT - 2048
+  L2 : ORIGIN = 0x80000000 + MPHART * (NRL2BANKS * 1048576 * ALIGNMENT / MPHARTS),
+       LENGTH = NRL2BANKS * 1048576 * ALIGNMENT / MPHARTS - 2048
 }
 
 /*
@@ -65,6 +68,10 @@ SECTIONS {
   streamcluster_pspeedy_cond_generation = 0xBFFFF810;
   streamcluster_pspeedy_i               = 0xBFFFF814;
   printf_lock                           = 0xBFFFF818;
+  l2_heap_end                           = 0xBFFFF820; /* baremetal_malloc heap pointer, shared */
+  /* Multi-program: end of test once all the programs are done (crt0.S) */
+  mp_exit_code                          = 0xBFFFF828;
+  mp_done_cnt                           = 0xBFFFF830;
   mutex_lock                            = 0xBFFFF840;
   l2_atomic_alloc_base                  = 0xBFFFF848;
 

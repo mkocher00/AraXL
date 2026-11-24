@@ -126,7 +126,29 @@ ifneq ($(nr_cores), 0)
 endif
 
 
+# Number of vector units:
+#   nr_vec_cores = nr_cores (default): multicore, every CVA6 has its own Ara/AraXL
+#   nr_vec_cores = 1 (with nr_cores > 1): multithreading, all CVA6s share one vector unit. Each
+#     hart gets 1/nr_cores of the VRF (VLEN/nr_cores per vector register), so NR_HOSTS sizes the
+#     physical register space in ara_pkg.
+nr_vec_cores ?= $(nr_cores)
 bender_defs += --define NR_VEC_CORES=$(nr_vec_cores)
+ifeq ($(nr_vec_cores), 1)
+ifneq ($(nr_cores), 1)
+	bender_defs += --define MULTITHREAD=1 --define NR_HOSTS=$(nr_cores)
+endif
+endif
+
+# Multi-program: every core runs its own program (ELF), e.g.
+#   make simc multi_program=1 nr_cores=2 nr_vec_cores=1 apps_harts="fmatmul _streamcluster"
+# apps_harts lists one program per core (core 0 first): app names in app_path, or paths.
+# Build the program of core h with: make -C ../apps bin/<app> mp_harts=<nr_cores> mp_hart=<h>
+multi_program ?= 0
+apps_harts    ?=
+ifeq ($(multi_program), 1)
+	bender_defs += --define MULTI_PROGRAM=1
+	questa_args += $(join $(addprefix +PRELOAD_HART,$(addsuffix =,$(wordlist 1,$(words $(apps_harts)),0 1 2 3 4 5 6 7))),$(foreach a,$(apps_harts),$(if $(findstring /,$(a)),$(a),$(app_path)/$(a))))
+endif
 
 # Number of word-interleaved L2 banks (ara_soc's NrL2Banks). Must be a power of
 # two; independent of nr_cores, but defaults to one bank per core.

@@ -83,8 +83,29 @@ module req_fork_cut import ara_pkg::*; import rvv_pkg::*; #(
       req_cut_i[i].acc_req.req_valid = acc_req_valid_o[i];
     end
 
+    // The instruction response and the load/store completions come from the first branch only
+    // (every cluster decodes the same instruction stream, and CVA6 counts each completion once).
     resp_o = resp_cut_o[0];
     resp_o.acc_resp.req_ready = acc_req_ready_o;
+
+    // FP exception flags and pending stores are produced by every cluster: merge both branches.
+    resp_o.acc_resp.fflags       = '0;
+    resp_o.acc_resp.fflags_valid = 1'b0;
+    resp_o.acc_resp.fflags_h     = '0;
+    resp_o.acc_resp.store_pending   = 1'b0;
+    resp_o.acc_resp.store_pending_h = '0;
+    for (int i=0; i<2; i++) begin
+      if (resp_cut_o[i].acc_resp.fflags_valid)
+        resp_o.acc_resp.fflags |= resp_cut_o[i].acc_resp.fflags;
+      resp_o.acc_resp.fflags_valid |= resp_cut_o[i].acc_resp.fflags_valid;
+      for (int h=0; h<$bits(resp_o.acc_resp.fflags_valid_h); h++)
+        if (resp_cut_o[i].acc_resp.fflags_valid_h[h])
+          resp_o.acc_resp.fflags_h[h] |= resp_cut_o[i].acc_resp.fflags_h[h];
+      resp_o.acc_resp.store_pending   |= resp_cut_o[i].acc_resp.store_pending;
+      resp_o.acc_resp.store_pending_h |= resp_cut_o[i].acc_resp.store_pending_h;
+    end
+    resp_o.acc_resp.fflags_valid_h = resp_cut_o[0].acc_resp.fflags_valid_h |
+                                     resp_cut_o[1].acc_resp.fflags_valid_h;
   end
 
 endmodule 

@@ -60,6 +60,8 @@ module simd_mul import ara_pkg::*; import rvv_pkg::*; #(
   // Input signals for the next stage (= output signals of the previous stage)
   mul_operand_t [NumPipeRegs:0] opa_d, opb_d, opc_d;
   ara_op_e      [NumPipeRegs:0] op_d;
+  // The fixed-point rounding mode belongs to the instruction (per hart): pipeline it with op
+  vxrm_t        [NumPipeRegs:0] vxrm_d;
   strb_t        [NumPipeRegs:0] mask_d;
   logic         [NumPipeRegs:0] valid_d;
   // Ready signal is combinatorial for all stages
@@ -70,6 +72,7 @@ module simd_mul import ara_pkg::*; import rvv_pkg::*; #(
   assign opb_d[0]   = operand_b_i;
   assign opc_d[0]   = operand_c_i;
   assign op_d[0]    = op_i;
+  assign vxrm_d[0]  = vxrm_i;
   assign mask_d[0]  = mask_i;
   assign valid_d[0] = valid_i;
 
@@ -79,6 +82,7 @@ module simd_mul import ara_pkg::*; import rvv_pkg::*; #(
     mul_operand_t [NumPipeRegs-1:0] opa_q, opb_q, opc_q;
     strb_t [NumPipeRegs-1:0] mask_q;
     ara_op_e [NumPipeRegs-1:0] op_q;
+    vxrm_t [NumPipeRegs-1:0] vxrm_q;
     logic [NumPipeRegs-1:0] valid_q;
 
     for (genvar i = 0; i < NumPipeRegs; i++) begin : gen_pipeline_stages
@@ -87,6 +91,7 @@ module simd_mul import ara_pkg::*; import rvv_pkg::*; #(
       assign opb_d[i+1]   = opb_q[i];
       assign opc_d[i+1]   = opc_q[i];
       assign op_d[i+1]    = op_q[i];
+      assign vxrm_d[i+1]  = vxrm_q[i];
       assign mask_d[i+1]  = mask_q[i];
       assign valid_d[i+1] = valid_q[i];
 
@@ -105,6 +110,7 @@ module simd_mul import ara_pkg::*; import rvv_pkg::*; #(
       `FFL(opb_q[i], opb_d[i], reg_ena, '0)
       `FFL(opc_q[i], opc_d[i], reg_ena, '0)
       `FFL(op_q[i], op_d[i], reg_ena, ara_op_e'('0))
+      `FFL(vxrm_q[i], vxrm_d[i], reg_ena, '0)
       `FFL(mask_q[i], mask_d[i], reg_ena, '0)
     end : gen_pipeline_stages
   end
@@ -147,7 +153,7 @@ module simd_mul import ara_pkg::*; import rvv_pkg::*; #(
   vxrm_t  vxrm;
   strb_t  r;
 
-  assign vxrm    = vxrm_i;
+  assign vxrm    = vxrm_d[NumPipeRegs];
   assign vxsat_o = vxsat;
 
 
