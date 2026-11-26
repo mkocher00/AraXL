@@ -927,6 +927,10 @@ end
   if (NrVecCores != NrCores && NrVecCores != 1)
     $error("[ara_soc] NrVecCores must be NrCores (multicore) or 1 (multithreading).");
 
+  // Multithreading shares one AraXL: it is not supported on a single Ara (NrClusters == 1)
+  if (MultiThread && NrClusters < 2)
+    $error("[ara_soc] Multithreading (NrVecCores == 1 < NrCores) needs AraXL with NrClusters >= 2.");
+
   // The vector unit tags every AR/AW with the issuing hart in the AXI user field; the
   // multithreading system steers the vector AXI traffic to the right host with it.
   if (MultiThread && AxiUserWidth < HartIdW)
