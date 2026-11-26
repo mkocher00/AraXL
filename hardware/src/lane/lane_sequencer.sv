@@ -247,7 +247,7 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
       // Populate the VFU request
       vfu_operation_d = '{
         hart           : pe_req.hart,
-        vxrm           : pe_req.vxrm, 
+        vxrm           : pe_req.vxrm,
         id             : pe_req.id,
         op             : pe_req.op,
         vm             : pe_req.vm,

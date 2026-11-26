@@ -1,12 +1,13 @@
 // Description:
 // Multithreading abstraction layer. NrHosts scalar Hosts share one vector core. Instanciate it once in ara_soc
-// Implements a simple round-robin arbiter for the accelerator interface, and a thread-tag demux for the vector AXI interface.
+// Implements a round-robin arbiter for the accelerator interface (mt_arbiter), and a demux on the
+// hart tag for the vector AXI interface.
 
 
 module ara_multithreading_system import ara_pkg::*; #(
-    parameter int unsigned NrHosts             = 2,        
+    parameter int unsigned NrHosts             = 2,  // Number of harts sharing the vector unit
     // RVV parameters
-    parameter int unsigned NrVecCores          = 1,
+    parameter int unsigned NrVecCores          = 1,  // Number of vector units in the SoC
     parameter int unsigned NrLanes             = 0,
     parameter int unsigned NrClusters          = 0,
     parameter fpu_support_e   FPUSupport       = FPUSupportHalfSingleDouble,
@@ -23,7 +24,7 @@ module ara_multithreading_system import ara_pkg::*; #(
     parameter type acc_to_cva6_t               = logic,
     // AXI
     parameter int unsigned AxiAddrWidth        = 64,
-    parameter int unsigned AxiIdWidth          = 5,   
+    parameter int unsigned AxiIdWidth          = 5,
     parameter int unsigned AxiNarrowDataWidth  = 64,
     parameter int unsigned AxiWideDataWidth    = 0,
     parameter int unsigned ClusterAxiDataWidth = 0,
@@ -56,8 +57,7 @@ module ara_multithreading_system import ara_pkg::*; #(
     parameter type system_axi_req_t            = logic,
     parameter type system_axi_resp_t           = logic,
     // Host h boots at boot_addr_i + h * HostBootStride (0: all the hosts boot the same program)
-    parameter logic [63:0] HostBootStride      = '0,
-    localparam int unsigned HartIdW            = (NrHosts > 1) ? $clog2(NrHosts) : 1
+    parameter logic [63:0] HostBootStride      = '0
   ) (
     input  logic                             clk_i,
     input  logic                             rst_ni,
@@ -115,7 +115,7 @@ module ara_multithreading_system import ara_pkg::*; #(
       .clk_i        (clk_i              ),
       .rst_ni       (rst_ni             ),
       .boot_addr_i  (boot_addr_i + 64'(h) * HostBootStride),
-      .hart_id_i    (3'(h)              ), // each host gets a unique hart ID, used for thread tags
+      .hart_id_i    (3'(h)              ), // Unique hart ID, equal to its arbiter port (hart tag)
       .scan_enable_i(1'b0               ),
       .scan_data_i  (1'b0               ),
       .scan_data_o  (/* Unconnected */  ),
@@ -128,7 +128,7 @@ module ara_multithreading_system import ara_pkg::*; #(
     );
   end : gen_host
 
-  cva6_to_acc_t       shared_to_acc;    // carries the thread tag in acc_req.hart
+  cva6_to_acc_t       shared_to_acc;    // Carries the hart tag in acc_req.hart
   acc_to_cva6_t       shared_from_acc;
 
   mt_arbiter #(
@@ -206,7 +206,9 @@ module ara_multithreading_system import ara_pkg::*; #(
     .MaxTrans   (8              ),
     .AxiLookBits(AxiIdWidth     ),
     .UniqueIds  (1'b0           ),
-    .SpillAw    (1'b0           ), // Write address. 0 = spill register deactivated. 
+    // No spill registers: the select signals are spilled together with their channel, so they
+    // are not needed for correctness, and they would only add latency.
+    .SpillAw    (1'b0           ), // Write address
     .SpillW     (1'b0           ), // Write data
     .SpillB     (1'b0           ), // Write response
     .SpillAr    (1'b0           ), // Read address
@@ -216,7 +218,7 @@ module ara_multithreading_system import ara_pkg::*; #(
     .rst_ni          (rst_ni          ),
     .test_i          (1'b0            ),
     .slv_req_i       (vec_axi_req     ),
-    .slv_aw_select_i (vec_aw_hart     ), // carries the ID of the host that issued the request, as assigned by the vector unit
+    .slv_aw_select_i (vec_aw_hart     ), // Hart tag of the AW, from the vector unit
     .slv_ar_select_i (vec_ar_hart     ),
     .slv_resp_o      (vec_axi_resp    ),
     .mst_reqs_o      (vec_to_host_req ),

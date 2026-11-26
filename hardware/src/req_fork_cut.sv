@@ -89,18 +89,21 @@ module req_fork_cut import ara_pkg::*; import rvv_pkg::*; #(
     resp_o.acc_resp.req_ready = acc_req_ready_o;
 
     // FP exception flags and pending stores are produced by every cluster: merge both branches.
-    resp_o.acc_resp.fflags       = '0;
-    resp_o.acc_resp.fflags_valid = 1'b0;
-    resp_o.acc_resp.fflags_h     = '0;
+    resp_o.acc_resp.fflags          = '0;
+    resp_o.acc_resp.fflags_valid    = 1'b0;
+    resp_o.acc_resp.fflags_h        = '0;
     resp_o.acc_resp.store_pending   = 1'b0;
     resp_o.acc_resp.store_pending_h = '0;
-    for (int i=0; i<2; i++) begin
-      if (resp_cut_o[i].acc_resp.fflags_valid)
+    for (int unsigned i = 0; i < 2; i++) begin
+      if (resp_cut_o[i].acc_resp.fflags_valid) begin
         resp_o.acc_resp.fflags |= resp_cut_o[i].acc_resp.fflags;
+      end
       resp_o.acc_resp.fflags_valid |= resp_cut_o[i].acc_resp.fflags_valid;
-      for (int h=0; h<$bits(resp_o.acc_resp.fflags_valid_h); h++)
-        if (resp_cut_o[i].acc_resp.fflags_valid_h[h])
+      for (int unsigned h = 0; h < $bits(resp_o.acc_resp.fflags_valid_h); h++) begin
+        if (resp_cut_o[i].acc_resp.fflags_valid_h[h]) begin
           resp_o.acc_resp.fflags_h[h] |= resp_cut_o[i].acc_resp.fflags_h[h];
+        end
+      end
       resp_o.acc_resp.store_pending   |= resp_cut_o[i].acc_resp.store_pending;
       resp_o.acc_resp.store_pending_h |= resp_cut_o[i].acc_resp.store_pending_h;
     end

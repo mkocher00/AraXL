@@ -95,7 +95,7 @@ module vector_fus_stage import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg
   logic mfpu_mask_ready;
   assign mask_ready_o = alu_mask_ready | mfpu_mask_ready;
 
-  // saturation selection: route each unit's flag to the hart of the instruction that raised it
+  // Saturation selection: route the flag of each unit to the hart of the instruction that raised it
   logic     alu_vxsat, mfpu_vxsat;
   hart_id_t alu_vxsat_hart, mfpu_vxsat_hart;
   always_comb begin : p_vxsat

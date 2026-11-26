@@ -671,10 +671,10 @@ module ara_soc import axi_pkg::*; import ara_pkg::*; #(
 
   `CVA6_TYPEDEF_EXCEPTION(exception_t, CVA6AraConfig)
 
-  // Multithreading: number of harts sharing one vector unit, and the width of the thread tag.
-  // Used by the CVA6_INTF_TYPEDEF_* macros below. In multicore mode every Ara has a single host.
+  // Multithreading: number of harts sharing one vector unit. In multicore mode every Ara has a
+  // single host. The width of the hart tag (used by the CVA6_INTF_TYPEDEF_* macros below) is
+  // ara_pkg::HartIdW.
   localparam int unsigned NrHosts = MultiThread ? NrCores : 1;
-  localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1;
 
   // Standard interface
   `CVA6_INTF_TYPEDEF_ACC_REQ(accelerator_req_t, CVA6AraConfig, fpnew_pkg::roundmode_e)
@@ -808,7 +808,7 @@ for (genvar hart_id = 0; hart_id < NrCores; hart_id++) begin : gen_ara_system
     i_system (
       .clk_i        (clk_i                    ),
       .rst_ni       (rst_ni                   ),
-      .boot_addr_i  (DRAMBase + 64'(hart_id) * HartBootStride), // start fetching from DRAM
+      .boot_addr_i  (DRAMBase + 64'(hart_id) * HartBootStride), // Start fetching from the L2
       .hart_id_i    (3'(hart_id)              ),
       .scan_enable_i(1'b0                     ),
       .scan_data_i  (1'b0                     ),
@@ -928,16 +928,19 @@ end
     $error("[ara_soc] NrVecCores must be NrCores (multicore) or 1 (multithreading).");
 
   // Multithreading shares one AraXL: it is not supported on a single Ara (NrClusters == 1)
-  if (MultiThread && NrClusters < 2)
-    $error("[ara_soc] Multithreading (NrVecCores == 1 < NrCores) needs AraXL with NrClusters >= 2.");
+  if (MultiThread && NrClusters < 2) begin : gen_multithreading_clusters_error
+    $error("[ara_soc] Multithreading (NrVecCores == 1 < NrCores) needs NrClusters >= 2.");
+  end
 
   // The vector unit tags every AR/AW with the issuing hart in the AXI user field; the
   // multithreading system steers the vector AXI traffic to the right host with it.
-  if (MultiThread && AxiUserWidth < HartIdW)
-    $error("[ara_soc] Multithreading needs AxiUserWidth >= $clog2(NrCores) to carry the hart tag.");
+  if (MultiThread && AxiUserWidth < HartIdW) begin : gen_multithreading_user_width_error
+    $error("[ara_soc] Multithreading needs AxiUserWidth >= $clog2(NrCores) for the hart tag.");
+  end
 
-  if (MultiThread && NrHosts != ara_pkg::NrHostsVrf)
+  if (MultiThread && NrHosts != ara_pkg::NrHostsVrf) begin : gen_multithreading_nr_hosts_error
     $error("[ara_soc] Multithreading: define NR_HOSTS=NrCores (VRF split, see ara_pkg::vaddr).");
+  end
 
   if (NrL2Banks == 0 || (NrL2Banks & (NrL2Banks - 1)) != 0)
     $error("[ara_soc] NrL2Banks must be a power of two.");

@@ -9,7 +9,7 @@
 
 module addrgen import ara_pkg::*; import rvv_pkg::*; #(
     parameter int  unsigned NrLanes      = 0,
-    parameter int  unsigned NrHosts      = 2, 
+    parameter int  unsigned NrHosts      = 1,  // Number of harts sharing Ara
     // AXI Interface parameters
     parameter int  unsigned AxiDataWidth = 0,
     parameter int  unsigned AxiAddrWidth = 0,
@@ -282,7 +282,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
             is_burst: (pe_req_q.op inside {VLE, VSE}),
             use_eew1 : pe_req_q.use_eew1,
             vl_cluster : pe_req_q.vl_cluster,
-            hart    : pe_req_q.hart
+            hart       : pe_req_q.hart
           };
           addrgen_req_valid = 1'b1;
 
@@ -313,7 +313,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
           is_burst: 1'b0,
           use_eew1 : pe_req_q.use_eew1,
           vl_cluster : pe_req_q.vl_cluster,
-          hart    : pe_req_q.hart
+          hart       : pe_req_q.hart
         };
         addrgen_req_valid = 1'b1;
 

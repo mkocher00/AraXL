@@ -9,7 +9,7 @@
 module ara import ara_pkg::*; import rvv_pkg::*; #(
     // RVV Parameters
     parameter  int           unsigned NrLanes      = 0,  // Number of parallel vector lanes.
-    parameter  int           unsigned NrHosts      = 2,  // Number of scalar cores
+    parameter  int           unsigned NrHosts      = 1,  // Number of harts sharing Ara
     // Support for floating-point data types
     parameter  fpu_support_e          FPUSupport   = FPUSupportHalfSingleDouble,
     // External support for vfrec7, vfrsqrt7
@@ -43,8 +43,7 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     // Dependant parameters. DO NOT CHANGE!
     // Ara has NrLanes + 3 processing elements: each one of the lanes, the vector load unit, the
     // vector store unit, the slide unit, and the mask unit.
-    localparam int           unsigned NrPEs        = NrLanes + 4,
-    localparam int           unsigned HartIdW      = (NrHosts > 1) ? $clog2(NrHosts) : 1
+    localparam int           unsigned NrPEs        = NrLanes + 4
   ) (
     // Clock and Reset
     input  logic              clk_i,
@@ -120,7 +119,7 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     // Scalar host (hart) that issued this instruction
     logic [HartIdW-1:0] hart;
 
-    // Fixed-point rounding mode sampled at issue time from the issuing hart's own vxrm
+    // Fixed-point rounding mode of the issuing hart, sampled at issue time
     vxrm_t vxrm;
 
     // Mask vector register operand
@@ -246,16 +245,15 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     fflags_valid_h   = '0;
     vxsat_h          = '0;
     // The VLDU and the VSTU complete at most one instruction per cycle each
-    if (load_complete)  load_complete_h [load_complete_hart]  = 1'b1;
+    if (load_complete) load_complete_h[load_complete_hart] = 1'b1;
     if (store_complete) store_complete_h[store_complete_hart] = 1'b1;
     // The lanes are not in lockstep: each lane can raise flags for a different hart
     for (int unsigned l = 0; l < NrLanes; l++) begin
       if (fflags_ex_valid[l]) begin
-        fflags_h      [HartIdW'(fflags_ex_hart[l])] |= fflags_ex[l];
-        fflags_valid_h[HartIdW'(fflags_ex_hart[l])]  = 1'b1;
+        fflags_h[HartIdW'(fflags_ex_hart[l])] |= fflags_ex[l];
+        fflags_valid_h[HartIdW'(fflags_ex_hart[l])] = 1'b1;
       end
-      for (int unsigned h = 0; h < NrHosts; h++)
-        vxsat_h[h] |= vxsat_flag[l][h];
+      for (int unsigned h = 0; h < NrHosts; h++) vxsat_h[h] |= vxsat_flag[l][h];
     end
   end
 
@@ -331,8 +329,6 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
   // Mask unit scalar result variables
   elen_t     result_scalar;
   logic      result_scalar_valid;
-
-
 
   ara_sequencer #(
     .NrLanes           (NrLanes             ),
@@ -703,10 +699,12 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
       "[ara] The vector length must be greater or equal than the maximum size of a single vector element"
     );
 
-  if (VLENB / NrLanes / 8 < NrHosts)     
-    $error("[ara] VRF too small to split between harts");
+  if (VLENB / NrLanes / 8 < NrHosts) begin : gen_vrf_split_error
+    $error("[ara] The VRF is too small to be split between the harts.");
+  end
 
-  if (NrHosts != NrHostsVrf)             
-    $error("[ara] NrHosts != NR_HOSTS used by vaddr()");
+  if (NrHosts != NrHostsVrf) begin : gen_nr_hosts_vrf_error
+    $error("[ara] NrHosts must be equal to the NR_HOSTS define, used by vaddr().");
+  end
 
 endmodule : ara

@@ -9,7 +9,7 @@
 
 module vldu import ara_pkg::*; import rvv_pkg::*; #(
     parameter  int  unsigned NrLanes = 0,
-    parameter  int  unsigned NrHosts = 2,
+    parameter  int  unsigned NrHosts = 1,  // Number of harts sharing Ara
     parameter  type          vaddr_t = logic,  // Type used to address vector register file elements
     // AXI Interface parameters
     parameter  int  unsigned AxiDataWidth = 0,
@@ -18,8 +18,7 @@ module vldu import ara_pkg::*; import rvv_pkg::*; #(
     // Dependant parameters. DO NOT CHANGE!
     localparam int           DataWidth    = $bits(elen_t),
     localparam type          strb_t       = logic[DataWidth/8-1:0],
-    localparam type          axi_addr_t   = logic [AxiAddrWidth-1:0],
-    localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1 // same as in mt_arbiter.sv
+    localparam type          axi_addr_t   = logic [AxiAddrWidth-1:0]
   ) (
     input  logic                           clk_i,
     input  logic                           rst_ni,
@@ -120,7 +119,7 @@ module vldu import ara_pkg::*; import rvv_pkg::*; #(
   //  Result queues  //
   /////////////////////
 
-
+  // Hart of the committing instruction, for the per-hart load completion
   assign load_complete_hart_o = vinsn_commit.hart;
 
   localparam int unsigned ResultQueueDepth = 2;
@@ -425,8 +424,6 @@ module vldu import ara_pkg::*; import rvv_pkg::*; #(
         commit_cnt_d = vinsn_queue_q.vinsn[vinsn_queue_d.commit_pnt].vl << int'(vinsn_queue_q.vinsn[
             vinsn_queue_d.commit_pnt].vtype.vsew);
     end
-
-    
 
     //////////////////////////////
     //  Accept new instruction  //

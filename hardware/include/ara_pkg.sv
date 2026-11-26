@@ -30,7 +30,7 @@ package ara_pkg;
   // Maximum number of lanes that Ara can support.
   localparam int unsigned MaxNrLanes = 16;
   
-  // Maximum number of scalar hosts for multithreading.
+  // Maximum number of scalar hosts (harts) for multithreading.
   localparam int unsigned MaxNrHosts = 8;
   typedef logic [$clog2(MaxNrHosts)-1:0] hart_id_t;
 
@@ -131,24 +131,38 @@ package ara_pkg;
   typedef logic [$clog2(NrVInsn)-1:0] vid_t;
   typedef logic [ELEN-1:0] elen_t;
 
+  // Fixed-point saturation flag and rounding mode, used by the request structs below
   typedef logic        vxsat_e;
   typedef logic [1:0]  vxrm_t;
 
-  localparam int unsigned NrHostsVrf  = `ifdef NR_HOSTS `NR_HOSTS `else 1 `endif;
+  // Number of harts that share the VRF (multithreading). A package cannot be parameterized, so
+  // it comes from the NR_HOSTS define (hardware/Makefile). ara.sv checks it against NrHosts.
+`ifdef NR_HOSTS
+  localparam int unsigned NrHostsVrf  = `NR_HOSTS;
+`else
+  localparam int unsigned NrHostsVrf  = 1;
+`endif
+  // Number of hart bits in a physical vector register index
   localparam int unsigned HartBitsVrf = (NrHostsVrf > 1) ? $clog2(NrHostsVrf) : 0;
+  // Width of the hart tag. This is the only definition: the modules and the CVA6 accelerator
+  // interface (intf_typedef.svh) all use it. It is at least 1 bit, also with a single host.
+  localparam int unsigned HartIdW     = (NrHostsVrf > 1) ? $clog2(NrHostsVrf) : 1;
 
+  // Physical vector register index: {hart, architectural vector register}
   typedef logic [4+HartBitsVrf:0] vreg_t;
 
-  function automatic vreg_t phys_vreg(hart_id_t hart, logic [4:0] r);
-    logic [$bits(hart_id_t)+4:0] cat;
-    cat       = {hart, r};
-    phys_vreg = vreg_t'(cat);   // keeps {hart[HartBitsVrf-1:0], r}
-  endfunction
+  // Map the architectural vector register vreg of a hart onto its physical vector register
+  function automatic vreg_t phys_vreg(hart_id_t hart, logic [4:0] vreg);
+    logic [$bits(hart_id_t)+4:0] hart_vreg;
+    hart_vreg = {hart, vreg};
+    // Keep {hart[HartBitsVrf-1:0], vreg}
+    return vreg_t'(hart_vreg);
+  endfunction : phys_vreg
 
-  // Find the starting address of a vector register vid
+  // Find the starting address of a vector register vid. Each hart owns 1/NrHostsVrf of the VRF.
   function automatic logic [63:0] vaddr(vreg_t vid, int NrLanes);
-    vaddr = vid * (VLENB / NrLanes / 8 / NrHostsVrf);
-  endfunction
+    return vid * (VLENB / NrLanes / 8 / NrHostsVrf);
+  endfunction : vaddr
 
   //////////////////
   //  Operations  //
@@ -305,10 +319,8 @@ package ara_pkg;
   } vfu_offset_e;
 
   typedef struct packed {
-
-    hart_id_t hart;
-    vxrm_t    vxrm;
-
+    hart_id_t hart; // Hart (scalar host) that issued the vector instruction
+    vxrm_t    vxrm; // Fixed-point rounding mode of that hart, sampled at issue
 
     vid_t id; // ID of the vector instruction
 
@@ -1032,9 +1044,8 @@ package ara_pkg;
   typedef struct packed {
     vid_t id; // ID of the vector instruction
 
-  
-    hart_id_t hart;
-    vxrm_t    vxrm;
+    hart_id_t hart; // Hart (scalar host) that issued the vector instruction
+    vxrm_t    vxrm; // Fixed-point rounding mode of that hart, sampled at issue
 
     ara_op_e op; // Operation
     logic vm;    // Masked instruction

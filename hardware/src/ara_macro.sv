@@ -9,7 +9,7 @@
 module ara_macro import ara_pkg::*; import rvv_pkg::*; #(
     // RVV Parameters
     parameter  int           unsigned NrLanes      = 0,   // Number of parallel vector lanes per Ara instance
-    parameter  int           unsigned NrHosts      = 2,   // Number of scalar cores 
+    parameter  int           unsigned NrHosts      = 1,   // Number of harts sharing Ara
     // Support for floating-point data types
     parameter  fpu_support_e          FPUSupport   = FPUSupportHalfSingleDouble,
     // External support for vfrec7, vfrsqrt7
@@ -44,8 +44,7 @@ module ara_macro import ara_pkg::*; import rvv_pkg::*; #(
     // Dependant parameters. DO NOT CHANGE!
     // Ara has NrLanes + 3 processing elements: each one of the lanes, the vector load unit, the
     // vector store unit, the slide unit, and the mask unit.
-    localparam int           unsigned NrPEs        = NrLanes + 4,
-    localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1
+    localparam int           unsigned NrPEs        = NrLanes + 4
   ) (
     // Clock and Reset
     input  logic              clk_i,
@@ -125,9 +124,9 @@ module ara_macro import ara_pkg::*; import rvv_pkg::*; #(
   //// Response signals
   logic                                 req_ready;
   logic                                 resp_valid;
-  // Metadata: load/store complete, store pending, fflags and their per-hart vectors.
-  // Registered every cycle (they bypass the response handshake), as one unit so that the
-  // per-hart vectors stay aligned with the legacy bits.
+  // Metadata: load/store complete, store pending, fflags, and their per-hart vectors. They bypass
+  // the response handshake and are registered every cycle, all together, so that the per-hart
+  // vectors stay aligned with the legacy bits.
   acc_to_cva6_t                         sideband;
   // Invalidation interface
   logic                                 inval_valid;

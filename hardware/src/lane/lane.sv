@@ -40,7 +40,7 @@ module lane import ara_pkg::*; import rvv_pkg::*; #(
     input  num_cluster_t                                   num_clusters_i,
     // Interface with the dispatcher
     // Multithreading: the flags are tagged with the hart of the instruction that raised them
-    output logic     [MaxNrHosts-1:0]                      vxsat_flag_o,       // one bit per hart
+    output logic     [MaxNrHosts-1:0]                      vxsat_flag_o,       // One bit per hart
     output logic     [4:0]                                 fflags_ex_o,
     output logic                                           fflags_ex_valid_o,
     output hart_id_t                                       fflags_ex_hart_o,

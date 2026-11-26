@@ -10,7 +10,7 @@
 
 module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     parameter  int  unsigned NrLanes = 0,
-    parameter  int  unsigned NrHosts = 2,
+    parameter  int  unsigned NrHosts = 1,  // Number of harts sharing Ara
     parameter  type          vaddr_t = logic,  // Type used to address vector register file elements
     // CVA6 configuration
     parameter  config_pkg::cva6_cfg_t CVA6Cfg = cva6_config_pkg::cva6_cfg,
@@ -26,7 +26,6 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     parameter  type          axi_req_t    = logic,
     parameter  type          axi_resp_t   = logic,
     // Dependant parameters. DO NOT CHANGE!
-    localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1, // same as in mt_arbiter.sv
     localparam int  unsigned DataWidth    = $bits(elen_t),
     localparam type          strb_t       = logic [DataWidth/8-1:0]
   ) (
@@ -47,7 +46,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     output logic                    load_complete_o,
     output logic                    store_complete_o,
     output logic                    store_pending_o,
-    output logic      [NrHosts-1:0] store_pending_h_o,      // per-hart pending vector stores
+    output logic      [NrHosts-1:0] store_pending_h_o,      // Per-hart pending vector stores
     // Interface with the sequencer
     input  pe_req_t                 pe_req_i,
     input  logic                    pe_req_valid_i,

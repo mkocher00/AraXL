@@ -29,7 +29,8 @@ module ara_tb_verilator #(
   localparam AxiWideDataWidth      = 32 * NrLanes * NrClusters;
   localparam ClusterAxiDataWidth   = 32 * NrLanes;
   // Multithreading: the vector AXI traffic carries the hart tag in its user field
-  localparam AxiUserWidth          = (NrVecCores < NrCores && NrCores > 2) ? $clog2(NrCores) : 1;
+  localparam int unsigned AxiUserWidth =
+      (NrVecCores < NrCores && NrCores > 2) ? $clog2(NrCores) : 1;
 
   /*********
    *  DUT  *

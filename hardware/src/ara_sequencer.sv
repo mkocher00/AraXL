@@ -10,12 +10,11 @@
 module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::idx_width; #(
     // RVV Parameters
     parameter  int unsigned NrLanes = 1,          // Number of parallel vector lanes
-    parameter  int unsigned NrHosts = 2,     
+    parameter  int unsigned NrHosts = 1,          // Number of harts sharing Ara
     // Dependant parameters. DO NOT CHANGE!
     // Ara has NrLanes + 3 processing elements: each one of the lanes, the vector load unit, the
     // vector store unit, the slide unit, and the mask unit.
     localparam int unsigned NrPEs   = NrLanes + 4,
-    localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1,    // same formula as in mt_arbiter
     
     // CVA6-related parameters
     parameter type                              exception_t        = logic,
@@ -51,7 +50,6 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
     input  exception_t                      addrgen_exception_i,
     input  vlen_t                           addrgen_exception_vstart_i,
     input  logic                            addrgen_fof_exception_i
-    
   );
 
   ///////////////////////////////////
@@ -72,25 +70,21 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
   // Transpose the matrix, as vertical slices are not allowed in System Verilog
   logic [NrVInsn-1:0][NrPEs-1:0] pe_vinsn_running_q_trns;
 
-
-  // vid -> hart: owner of every vector instruction id. It is only meaningful
-  // while vinsn_running_q[vid] is set.
+  // Hart that owns each vector instruction ID. It is only meaningful while the instruction is
+  // running (vinsn_running_q[vid]).
   logic [NrVInsn-1:0][HartIdW-1:0] vinsn_hart_d, vinsn_hart_q;
 
-  // Hart of the request offered by the dispatcher (constant 0 for NrHosts == 1, so indexing is safe)
+  // Hart of the request from the dispatcher (0 if NrHosts == 1, so that indexing is safe)
   logic [HartIdW-1:0] req_hart;
   assign req_hart = (NrHosts > 1) ? HartIdW'(ara_req_i.hart) : '0;
 
-  // Ara is idle for hart h if none of the running instructions belong to h
+  // Ara is idle for hart h if none of the running instructions belongs to h
   always_comb begin : p_ara_idle
     ara_idle_o = '1;
-    for (int unsigned v = 0; v < NrVInsn; v++)
-      if (vinsn_running_q[v]) 
-        ara_idle_o[vinsn_hart_q[v]] = 1'b0;
+    for (int unsigned v = 0; v < NrVInsn; v++) begin
+      if (vinsn_running_q[v]) ara_idle_o[vinsn_hart_q[v]] = 1'b0;
+    end
   end
-
-
-
 
   lzc #(.WIDTH(NrVInsn)) i_next_id (
     .in_i   (~vinsn_running_q  ),
@@ -156,8 +150,6 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
   // This information is forwarded to the operand requesters of each lane
 
   logic [NrVInsn-1:0][NrVInsn-1:0] global_hazard_table_d;
-
-
 
   /////////////////
   //  Sequencer  //
@@ -285,7 +277,6 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
   ///////
 
   always_comb begin: p_sequencer
-
     // Default assignments
     state_d               = state_q;
     pe_vinsn_running_d    = pe_vinsn_running_q;
@@ -307,9 +298,10 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
     // Not ready by default
     pe_scalar_resp_ready_o = 1'b0;
 
-    // Multithreading extension
-    vinsn_hart_d  = vinsn_hart_q;
+    // Owner of each running vector instruction
+    vinsn_hart_d = vinsn_hart_q;
 
+    // Update the vector register access lists of every hart
     for (int unsigned h = 0; h < NrHosts; h++) begin
       for (int unsigned v = 0; v < 32; v++) begin
         read_list_d[h][v].valid  &= vinsn_running_q[read_list_q[h][v].vid];
@@ -343,23 +335,35 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
             ///////////////
 
             // RAW
-            if (ara_req_i.use_vs1) pe_req_d.hazard_vs1[write_list_d[req_hart][ara_req_i.vs1].vid] |=
-              write_list_d[req_hart][ara_req_i.vs1].valid;
-            if (ara_req_i.use_vs2) pe_req_d.hazard_vs2[write_list_d[req_hart][ara_req_i.vs2].vid] |=
-              write_list_d[req_hart][ara_req_i.vs2].valid;
-            if (!ara_req_i.vm) pe_req_d.hazard_vm[write_list_d[req_hart][VMASK].vid] |=
-              write_list_d[req_hart][VMASK].valid;
+            // The access lists are per hart: harts never share a vector register
+            if (ara_req_i.use_vs1) begin
+              pe_req_d.hazard_vs1[write_list_d[req_hart][ara_req_i.vs1].vid] |=
+                  write_list_d[req_hart][ara_req_i.vs1].valid;
+            end
+            if (ara_req_i.use_vs2) begin
+              pe_req_d.hazard_vs2[write_list_d[req_hart][ara_req_i.vs2].vid] |=
+                  write_list_d[req_hart][ara_req_i.vs2].valid;
+            end
+            if (!ara_req_i.vm) begin
+              pe_req_d.hazard_vm[write_list_d[req_hart][VMASK].vid] |=
+                  write_list_d[req_hart][VMASK].valid;
+            end
 
             // WAR
             if (ara_req_i.use_vd) begin
-              pe_req_d.hazard_vs1[read_list_d[req_hart][ara_req_i.vd].vid] |= read_list_d[req_hart][ara_req_i.vd].valid;
-              pe_req_d.hazard_vs2[read_list_d[req_hart][ara_req_i.vd].vid] |= read_list_d[req_hart][ara_req_i.vd].valid;
-              pe_req_d.hazard_vm[read_list_d[req_hart][ara_req_i.vd].vid]  |= read_list_d[req_hart][ara_req_i.vd].valid;
+              pe_req_d.hazard_vs1[read_list_d[req_hart][ara_req_i.vd].vid] |=
+                  read_list_d[req_hart][ara_req_i.vd].valid;
+              pe_req_d.hazard_vs2[read_list_d[req_hart][ara_req_i.vd].vid] |=
+                  read_list_d[req_hart][ara_req_i.vd].valid;
+              pe_req_d.hazard_vm[read_list_d[req_hart][ara_req_i.vd].vid] |=
+                  read_list_d[req_hart][ara_req_i.vd].valid;
             end
 
             // WAW
-            if (ara_req_i.use_vd) pe_req_d.hazard_vd[write_list_d[req_hart][ara_req_i.vd].vid] |=
-              write_list_d[req_hart][ara_req_i.vd].valid;
+            if (ara_req_i.use_vd) begin
+              pe_req_d.hazard_vd[write_list_d[req_hart][ara_req_i.vd].vid] |=
+                  write_list_d[req_hart][ara_req_i.vd].valid;
+            end
 
             /////////////
             //  Issue  //
@@ -404,7 +408,7 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
               hazard_vs1    : pe_req_d.hazard_vs1,
               hazard_vs2    : pe_req_d.hazard_vs2,
               hart          : hart_id_t'(req_hart),
-              vxrm          : ara_req_i.vxrm, 
+              vxrm          : ara_req_i.vxrm,
               default       : '0
             };
 
@@ -453,12 +457,18 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
               pe_req_valid_d = 1'b1;
 
               // Mark that this vector instruction is writing to vector vd
-              if (ara_req_i.use_vd)  write_list_d[req_hart][ara_req_i.vd]  = '{vid: vinsn_id_n, valid: 1'b1};
+              if (ara_req_i.use_vd) begin
+                write_list_d[req_hart][ara_req_i.vd] = '{vid: vinsn_id_n, valid: 1'b1};
+              end
 
               // Mark that this loop is reading vs
-              if (ara_req_i.use_vs1) read_list_d[req_hart][ara_req_i.vs1]  = '{vid: vinsn_id_n, valid: 1'b1};
-              if (ara_req_i.use_vs2) read_list_d[req_hart][ara_req_i.vs2]  = '{vid: vinsn_id_n, valid: 1'b1};
-              if (!ara_req_i.vm)     read_list_d[req_hart][VMASK]          = '{vid: vinsn_id_n, valid: 1'b1};
+              if (ara_req_i.use_vs1) begin
+                read_list_d[req_hart][ara_req_i.vs1] = '{vid: vinsn_id_n, valid: 1'b1};
+              end
+              if (ara_req_i.use_vs2) begin
+                read_list_d[req_hart][ara_req_i.vs2] = '{vid: vinsn_id_n, valid: 1'b1};
+              end
+              if (!ara_req_i.vm) read_list_d[req_hart][VMASK] = '{vid: vinsn_id_n, valid: 1'b1};
             end
           end else ara_req_ready_o = 1'b0; // Wait until the PEs are ready
         end

@@ -30,14 +30,14 @@ module ara_tb;
   `endif
 
   // Number of vector units: NrCores (multicore, default) or 1 (multithreading)
-  `ifdef NR_VEC_CORES
-  localparam NrVecCores = `NR_VEC_CORES;
-  `else
-  localparam NrVecCores = NrCores;
-  `endif
-  localparam bit MultiThread = (NrVecCores < NrCores);
+`ifdef NR_VEC_CORES
+  localparam int unsigned NrVecCores = `NR_VEC_CORES;
+`else
+  localparam int unsigned NrVecCores = NrCores;
+`endif
+  localparam bit          MultiThread  = (NrVecCores < NrCores);
   // The vector AXI traffic carries the hart tag in its user field
-  localparam AxiUserWidth = (MultiThread && NrCores > 2) ? $clog2(NrCores) : 1;
+  localparam int unsigned AxiUserWidth = (MultiThread && NrCores > 2) ? $clog2(NrCores) : 1;
 
   `ifdef NR_LANES
   localparam NrLanes = `NR_LANES;
@@ -173,10 +173,12 @@ module ara_tb;
       $display("Loading section %x of length %x", address, length);
       if (hart >= 0 && length != 0 &&
           (address < DRAMAddrBase + hart * HartBootStride ||
-           address + length > DRAMAddrBase + (hart + 1) * HartBootStride))
-        $error("Section %x of %s is outside the L2 slice of core %0d [%x, %x): build it with mp_hart=%0d",
+           address + length > DRAMAddrBase + (hart + 1) * HartBootStride)) begin
+        $error("Section 0x%0x of %s is outside the L2 slice of core %0d [0x%0x, 0x%0x).",
                address, binary, hart, DRAMAddrBase + hart * HartBootStride,
-               DRAMAddrBase + (hart + 1) * HartBootStride, hart);
+               DRAMAddrBase + (hart + 1) * HartBootStride);
+        $display("Build it with mp_hart=%0d.", hart);
+      end
       buffer = new[nwords * AxiWideBeWidth];
       void'(read_section(address, buffer));
       // Collect the section into the image
@@ -188,10 +190,12 @@ module ara_tb;
         end
         // This requires the sections to be aligned to AxiWideByteOffset,
         // otherwise, they can be over-written.
-        if (byte_addr >= DRAMAddrBase && byte_addr < DRAMAddrBase + DRAMLength)
+        if (byte_addr >= DRAMAddrBase && byte_addr < DRAMAddrBase + DRAMLength) begin
           mem_image[byte_addr] = mem_row;
-        else
-          $display("Cannot initialize address %x, which doesn't fall into the L2 region.", byte_addr);
+        end else begin
+          $display("Cannot initialize address %x, which doesn't fall into the L2 region.",
+                   byte_addr);
+        end
       end
     end
   endtask
@@ -210,7 +214,7 @@ module ara_tb;
       binary = "";
       void'($value$plusargs($sformatf("PRELOAD_HART%0d=%%s", h), binary));
       if (binary == "") begin
-        $error("Multi-program: expecting a firmware for core %0d (+PRELOAD_HART%0d), none was provided!", h, h);
+        $error("Multi-program: no firmware for core %0d (+PRELOAD_HART%0d) was provided!", h, h);
         $finish;
       end
       load_elf(binary, h);
@@ -276,9 +280,9 @@ module ara_tb;
 
   // Vector unit of core `c`. In multithreading mode, all cores share the same vector unit.
 `ifdef MULTITHREAD
-  `define TB_VECTOR(c) dut.i_ara_soc.gen_mt.i_mt_system.i_vector_unit
+  `define _TB_VECTOR(c) dut.i_ara_soc.gen_mt.i_mt_system.i_vector_unit
 `else
-  `define TB_VECTOR(c) dut.i_ara_soc.gen_ara_system[c].gen_cva6_ara.i_system.i_vector
+  `define _TB_VECTOR(c) dut.i_ara_soc.gen_ara_system[c].gen_cva6_ara.i_system.i_vector
 `endif
 
   data_t                     ara_w;
@@ -295,15 +299,15 @@ module ara_tb;
   end
 
 `ifndef USE_CLUSTER
-  assign ara_w       = `TB_VECTOR(0).i_ara.i_vlsu.axi_req.w.data;
-  assign ara_w_strb  = `TB_VECTOR(0).i_ara.i_vlsu.axi_req.w.strb;
-  assign ara_w_valid = `TB_VECTOR(0).i_ara.i_vlsu.axi_req.w_valid;
-  assign ara_w_ready = `TB_VECTOR(0).i_ara.i_vlsu.axi_resp.w_ready;
+  assign ara_w       = `_TB_VECTOR(0).i_ara.i_vlsu.axi_req.w.data;
+  assign ara_w_strb  = `_TB_VECTOR(0).i_ara.i_vlsu.axi_req.w.strb;
+  assign ara_w_valid = `_TB_VECTOR(0).i_ara.i_vlsu.axi_req.w_valid;
+  assign ara_w_ready = `_TB_VECTOR(0).i_ara.i_vlsu.axi_resp.w_ready;
 `else
-  assign ara_w       = `TB_VECTOR(0).i_ara_cluster.axi_req_o.w.data;
-  assign ara_w_strb  = `TB_VECTOR(0).i_ara_cluster.axi_req_o.w.strb;
-  assign ara_w_valid = `TB_VECTOR(0).i_ara_cluster.axi_req_o.w_valid;
-  assign ara_w_ready = `TB_VECTOR(0).i_ara_cluster.axi_resp_i.w_ready;
+  assign ara_w       = `_TB_VECTOR(0).i_ara_cluster.axi_req_o.w.data;
+  assign ara_w_strb  = `_TB_VECTOR(0).i_ara_cluster.axi_req_o.w.strb;
+  assign ara_w_valid = `_TB_VECTOR(0).i_ara_cluster.axi_req_o.w_valid;
+  assign ara_w_ready = `_TB_VECTOR(0).i_ara_cluster.axi_resp_i.w_ready;
 `endif
 
 `ifndef IDEAL_DISPATCHER
@@ -331,7 +335,9 @@ module ara_tb;
       for (genvar gl = 0; gl < NrLanes; gl++) begin : gen_fpu_disp_lane
         always @(posedge clk) begin
           if (exit[0] && !(exit >> 1)) begin
-            $display("core-%0d-cluster-%0d-lane-%0d [fpu-cycles] : %d", core, gc, gl, int'(`TB_VECTOR(core).i_ara_cluster.p_cluster[gc].i_ara_macro.i_ara.gen_lanes[gl].i_lane.i_vfus.i_vmfpu.fpu_gen.vfpu_cnt_q));
+            $display("core-%0d-cluster-%0d-lane-%0d [fpu-cycles] : %d", core, gc, gl,
+                     int'(`_TB_VECTOR(core).i_ara_cluster.p_cluster[gc].i_ara_macro.i_ara.
+                          gen_lanes[gl].i_lane.i_vfus.i_vmfpu.fpu_gen.vfpu_cnt_q));
           end
         end
       end : gen_fpu_disp_lane
@@ -416,5 +422,7 @@ module ara_tb;
   end
 
 `endif
+
+`undef _TB_VECTOR
 
 endmodule : ara_tb

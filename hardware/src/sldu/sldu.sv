@@ -275,12 +275,13 @@ module sldu import ara_pkg::*; import rvv_pkg::*; #(
   always_comb begin
     for (int l = 0; l < NrLanes; l++) begin
       sldu_operand_d[l] = sldu_operand_i[l];
-      // While a reduction is issued, the lanes route the FU result onto sldu_operand_i and hold the
-      // operand queues: a slide operand already waiting there (e.g. a reshuffle of another hart)
-      // must not be taken as a reduction partial result
-      sldu_operand_valid_d[l] = (sldu_operand_queue_valid_i[l] && (sldu_operand_target_fu_i[l] == ALU_SLDU) &&
-                                 !(vinsn_issue_valid_q && (vinsn_issue_q.vfu inside {VFU_Alu, VFU_MFpu}))) ||
-                                (vinsn_issue_q.vfu inside {VFU_Alu, VFU_MFpu} && sldu_red_operand_valid_i[l]);
+      // While a reduction is issued, the lanes route the FU result onto sldu_operand_i and hold
+      // the operand queues: a slide operand already waiting there (e.g., a reshuffle of another
+      // hart) must not be taken as a partial result of the reduction.
+      sldu_operand_valid_d[l] =
+          (sldu_operand_queue_valid_i[l] && (sldu_operand_target_fu_i[l] == ALU_SLDU) &&
+           !(vinsn_issue_valid_q && (vinsn_issue_q.vfu inside {VFU_Alu, VFU_MFpu}))) ||
+          ((vinsn_issue_q.vfu inside {VFU_Alu, VFU_MFpu}) && sldu_red_operand_valid_i[l]);
       sldu_operand_ready_o[l] = sldu_operand_ready_q[l] & sldu_operand_valid_d[l];
     end
   end
@@ -1287,10 +1288,12 @@ module sldu import ara_pkg::*; import rvv_pkg::*; #(
       end
     end
 
-    // Finished committing the results of a vector instruction, and it has also left the issue stage:
-    // in a reduction, the clusters != 0 issue their final send after the last commit. Retiring it
-    // before frees its queue slot (vinsn_done) while it is still issued, and the sequencer overwrites it
-    if (vinsn_commit_valid && commit_cnt_d == '0 && (vinsn_queue_q.issue_cnt < vinsn_queue_q.commit_cnt)) begin
+    // Finished committing the results of a vector instruction, and it has also left the issue
+    // stage: in a reduction, the clusters != 0 issue their final send after the last commit.
+    // Retiring it before would free its queue slot (vinsn_done) while it is still being issued,
+    // and the sequencer would overwrite it.
+    if (vinsn_commit_valid && commit_cnt_d == '0 &&
+        (vinsn_queue_q.issue_cnt < vinsn_queue_q.commit_cnt)) begin
       automatic elen_t stride = vinsn_queue_d.vinsn[vinsn_queue_d.ring_pnt].stride;
       automatic logic [$clog2(MAXVL/8):0] cluster_strides = stride >> ($clog2(NrLanes * 8) + num_clusters_i);
       // Mark the vector instruction as being done

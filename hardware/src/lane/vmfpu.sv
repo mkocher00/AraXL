@@ -31,11 +31,11 @@ module vmfpu import ara_pkg::*; import rvv_pkg::*; import fpnew_pkg::*;
     input  num_cluster_t                 num_clusters_i,
     // Interface with Dispatcher
     output logic                         mfpu_vxsat_o,
-    output hart_id_t                     mfpu_vxsat_hart_o, // hart of the saturating instruction
+    output hart_id_t                     mfpu_vxsat_hart_o, // Hart of the saturating instruction
     // Interface with CVA6
     output logic           [4:0]         fflags_ex_o,
     output logic                         fflags_ex_valid_o,
-    output hart_id_t                     fflags_ex_hart_o,  // hart of the instruction raising them
+    output hart_id_t                     fflags_ex_hart_o,  // Hart of the instruction raising them
     // Interface with the lane sequencer
     input  vfu_operation_t               vfu_operation_i,
     input  logic                         vfu_operation_valid_i,

@@ -25,7 +25,7 @@ module valu import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::idx_width;
     input  num_cluster_t                 num_clusters_i,
     // Interface with Dispatcher
     output logic                         vxsat_flag_o,
-    output hart_id_t                     vxsat_hart_o,   // hart of the instruction that saturated
+    output hart_id_t                     vxsat_hart_o,   // Hart of the instruction that saturated
     // Interface with the lane sequencer
     input  vfu_operation_t               vfu_operation_i,
     input  logic                         vfu_operation_valid_i,

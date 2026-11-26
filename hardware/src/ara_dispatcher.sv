@@ -10,7 +10,7 @@
 
 module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     parameter int unsigned             NrLanes = 0,
-    parameter int unsigned             NrHosts = 2,     
+    parameter int unsigned             NrHosts = 1,     // Number of harts sharing Ara
     // Support for floating-point data types
     parameter fpu_support_e            FPUSupport = FPUSupportHalfSingleDouble,
     // External support for vfrec7, vfrsqrt7
@@ -21,7 +21,6 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     // Ariane configuration
     parameter config_pkg::cva6_cfg_t   CVA6Cfg = cva6_config_pkg::cva6_cfg,
     localparam type                    xlen_t = logic [CVA6Cfg.XLEN-1:0],
-    localparam int unsigned            HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1, // must be the same formula as in mt_arbiter.sv
     
     parameter type                     accelerator_req_t = logic,
     parameter type                     accelerator_resp_t = logic,
@@ -62,29 +61,28 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
 
   assign core_st_pending_o = acc_req_i.store_pending;
 
+  //////////////////////
+  //  Multithreading  //
+  //////////////////////
 
-  //////////////////////////////
-  // Multithreading extension //
-  //////////////////////////////
-  // Hart of the request at the head. With a single host there is no arbiter and CVA6 does not
+  // Hart of the request at the head. With a single host, there is no arbiter and CVA6 does not
   // drive acc_req.hart, so it must not be used to index the per-hart state.
   logic [HartIdW-1:0] hart;
   assign hart = (NrHosts > 1 && acc_req_i.req_valid) ? HartIdW'(acc_req_i.hart) : '0;
 
-  // One-hot of the head hart, to address the per-hart sideband
-  logic [NrHosts-1:0] hart_oh;
-  always_comb begin
-    hart_oh       = '0;
-    hart_oh[hart] = 1'b1;
+  // One-hot encoding of the head hart, to address the per-hart sideband
+  logic [NrHosts-1:0] hart_onehot;
+  assign hart_onehot = NrHosts'(1) << hart;
+
+  if ($bits(acc_req_i.hart) != HartIdW) begin : gen_acc_req_hart_error
+    $error("[ara_dispatcher] The width of acc_req.hart must be HartIdW.");
   end
-
-  if ($bits(acc_req_i.hart)  != HartIdW)
-    $error("acc_req.hart width mismatch");
-  if ($bits(acc_resp_o.hart) != HartIdW)
-    $error("acc_resp.hart width mismatch");
-  if ($bits(acc_resp_o.load_complete_h) < NrHosts)
-    $error("acc_resp per-hart sideband narrower than NrHosts");
-
+  if ($bits(acc_resp_o.hart) != HartIdW) begin : gen_acc_resp_hart_error
+    $error("[ara_dispatcher] The width of acc_resp.hart must be HartIdW.");
+  end
+  if ($bits(acc_resp_o.load_complete_h) < NrHosts) begin : gen_acc_resp_sideband_error
+    $error("[ara_dispatcher] The per-hart sideband of acc_resp is narrower than NrHosts.");
+  end
 
   ////////////
   //  CSRs  //
@@ -96,7 +94,8 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
   vtype_t vtype_d, vtype_q;
   vxsat_e vxsat_d, vxsat_q;
   vxrm_t  vxrm_d, vxrm_q;
-
+  // The CSRs are stored per hart (see p_hart_state_ff): the *_q signals above are the view of the
+  // head hart, and the *_d signals are written back into the state of the head hart.
 
   // Converts between the internal representation of `vtype_t` and the full XLEN-bit CSR.
   function automatic xlen_t xlen_vtype(vtype_t vtype);
@@ -193,9 +192,12 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
   riscv::instruction_t instr;
   assign instr = riscv::instruction_t'(acc_req_i.insn);
 
+  ////////////////////////////////////
+  //  Per-hart architectural state  //
+  ////////////////////////////////////
 
-  // ---------------- per-hart architectural state ----------------
-  localparam int unsigned VLENB_H = VLENB / NrHosts;  // each hart's vreg is VLEN/NrHosts
+  // Each hart sees vector registers of VLEN/NrHosts bits
+  localparam int unsigned VlenbPerHart = VLENB / NrHosts;
 
   vlen_t         [NrHosts-1:0]       vstart_h_q,     vstart_h_d;
   vlen_t         [NrHosts-1:0]       vl_h_q,         vl_h_d;
@@ -206,9 +208,8 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
   rvv_pkg::vew_e [NrHosts-1:0][31:0] eew_h_q,        eew_h_d;
   logic          [NrHosts-1:0][31:0] eew_valid_h_q,  eew_valid_h_d;
 
-
   // Some bookkeeping must outlive the head request
-  logic [HartIdW-1:0] wait_hart_d, wait_hart_q;  // hart that triggered WAIT_IDLE
+  logic [HartIdW-1:0] wait_hart_d, wait_hart_q;  // Hart that triggered WAIT_IDLE
   `FF(wait_hart_q, wait_hart_d, '0)
 
   always_ff @(posedge clk_i or negedge rst_ni) begin : p_hart_state_ff
@@ -219,7 +220,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
       vxrm_h_q       <= '0;
       vxsat_h_q      <= '0;
       eew_valid_h_q  <= '0;
-      for (int h = 0; h < NrHosts; h++) begin
+      for (int unsigned h = 0; h < NrHosts; h++) begin
         vtype_h_q[h] <= '{vill: 1'b1, default: '0};
         eew_h_q[h]   <= '{default: rvv_pkg::EW8};
       end
@@ -235,7 +236,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     end
   end
 
-  // The decoder is keep on reading the old names, so that the decoder can stay the same most of the time
+  // The decoder keeps reading the original names (vl_q, vtype_q, ...): the head hart's state
   always_comb begin : p_hart_view
     vstart_q     = vstart_h_q[hart];
     vl_q         = vl_h_q[hart];
@@ -247,30 +248,32 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     eew_valid_q  = eew_valid_h_q[hart];
   end
 
-  // On Write-back, only the head hart's slot can change
+  // Write-back: only the state of the head hart can change
   always_comb begin : p_hart_wb
-    vstart_h_d           = vstart_h_q;     
+    vstart_h_d           = vstart_h_q;
     vstart_h_d[hart]     = vstart_d;
-    vl_h_d               = vl_h_q;         
+    vl_h_d               = vl_h_q;
     vl_h_d[hart]         = vl_d;
-    vl_cluster_h_d       = vl_cluster_h_q; 
+    vl_cluster_h_d       = vl_cluster_h_q;
     vl_cluster_h_d[hart] = vl_cluster_d;
-    vtype_h_d            = vtype_h_q;      
+    vtype_h_d            = vtype_h_q;
     vtype_h_d[hart]      = vtype_d;
-    vxrm_h_d             = vxrm_h_q;       
+    vxrm_h_d             = vxrm_h_q;
     vxrm_h_d[hart]       = vxrm_d;
-    eew_h_d              = eew_h_q;        
+    eew_h_d              = eew_h_q;
     eew_h_d[hart]        = eew_d;
-    eew_valid_h_d        = eew_valid_h_q;  
+    eew_valid_h_d        = eew_valid_h_q;
     eew_valid_h_d[hart]  = eew_valid_d;
   end
+
   // Next value of the per-hart vxsat: CSR access by the head hart, plus the saturation events
   // that the lanes report for each hart (asynchronous to the head request).
   always_comb begin : p_vxsat_wb
     vxsat_h_d       = vxsat_h_q;
-    vxsat_h_d[hart] = vxsat_d;                  // CSR write by the head hart
-    for (int h = 0; h < NrHosts; h++)
+    vxsat_h_d[hart] = vxsat_d;  // CSR write by the head hart
+    for (int unsigned h = 0; h < NrHosts; h++) begin
       if (vxsat_h_i[h]) vxsat_h_d[h] = vxsat_e'(1'b1);
+    end
   end
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -327,20 +330,20 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
   logic [NrHosts-1:0] load_complete_q;
   logic [NrHosts-1:0] store_complete_q;
   logic illegal_insn_load, illegal_insn_store;
-  `FF(load_complete_q,  load_complete_h_i  | (illegal_insn_load  ? hart_oh : '0), '0)
-  `FF(store_complete_q, store_complete_h_i | (illegal_insn_store ? hart_oh : '0), '0)
+  `FF(load_complete_q,  load_complete_h_i  | (illegal_insn_load  ? hart_onehot : '0), '0)
+  `FF(store_complete_q, store_complete_h_i | (illegal_insn_store ? hart_onehot : '0), '0)
 
   // NP2 Slide support
   logic is_stride_np2;
-  // logic [idx_width(idx_width(VLENB_H << 3)):0] sldu_popc;
+  // logic [idx_width(idx_width(VLENB << 3)):0] sldu_popc;
   logic [$clog2(NrLanes)-1:0] sldu_popc;
 
   // Is the stride power of two?
   popcount #(
-    // .INPUT_WIDTH (idx_width(VLENB_H << 3))
+    // .INPUT_WIDTH (idx_width(VLENB << 3))
     .INPUT_WIDTH (2)
   ) i_np2_stride (
-    //.data_i    (ara_req_d.stride[idx_width(VLENB_H << 3)-1:0]),
+    //.data_i    (ara_req_d.stride[idx_width(VLENB << 3)-1:0]),
     .data_i      (ara_req_d.stride[$clog2(NrLanes)-1:0]    ),
     .popcount_o(sldu_popc                                  )
   );
@@ -361,9 +364,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     vl_cluster_d = vl_cluster_q;
     vtype_d      = vtype_q;
     state_d      = state_q;
-
     wait_hart_d  = wait_hart_q;
-
     eew_d        = eew_q;
     eew_valid_d  = eew_valid_q;
     lmul_vs2     = vtype_q.vlmul;
@@ -400,26 +401,26 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     acc_resp_o.req_ready  = 1'b0;
     acc_resp_o.resp_valid = 1'b0;
     acc_resp_o       = '{
-      hart          : hart,        // echo of the tag of the request being answered
+      hart          : hart,  // Echo of the tag of the request being answered
       trans_id      : acc_req_i.trans_id,
       default       : '0
     };
 
     // Per-hart sideband. The completions are finalized at the end of the decoder, once the
     // zero-vl memory operations are known.
-    for (int h = 0; h < NrHosts; h++) begin
+    for (int unsigned h = 0; h < NrHosts; h++) begin
       acc_resp_o.store_pending_h[h] = store_pending_h_i[h];
       acc_resp_o.fflags_valid_h[h]  = fflags_valid_h_i[h];
       acc_resp_o.fflags_h[h]        = fflags_h_i[h];
     end
-    // Legacy fields (OR over the harts): consumed directly by a single host
+    // Legacy fields (OR over the harts), consumed directly by a single host
     acc_resp_o.store_pending = |store_pending_h_i;
     acc_resp_o.fflags_valid  = |fflags_valid_h_i;
-    for (int h = 0; h < NrHosts; h++) acc_resp_o.fflags |= fflags_h_i[h];
+    for (int unsigned h = 0; h < NrHosts; h++) acc_resp_o.fflags |= fflags_h_i[h];
 
     ara_req_d = '{
       hart         : hart,
-      vxrm         : vxrm_q,  
+      vxrm         : vxrm_q,
       vl           : vl_q,
       vl_cluster   : vl_cluster_q,
       vstart       : vstart_q,
@@ -437,7 +438,6 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     is_config            = 1'b0;
     ignore_zero_vl_check = 1'b0;
 
-  
     // Special states
     case (state_q)
       // Is Ara idle?
@@ -478,7 +478,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
         // Shuffle the whole reg (vl refers to current vsew)
         ara_req_d.vtype.vsew    = eew_new_buffer_q;
         // Always reshuffle one vreg at a time
-        ara_req_d.vl            = VLENB_H >> ara_req_d.vtype.vsew;
+        ara_req_d.vl            = VlenbPerHart >> ara_req_d.vtype.vsew;
         ara_req_d.vl_cluster    = ara_req_d.vl << num_clusters_i;
         // Vl refers to current system vsew but operand requesters
         // will fetch from a register with a different eew
@@ -605,7 +605,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
                 // Update the vector length
                 else begin
                   // Maximum vector length. VLMAX = LMUL * VLEN / SEW.
-                  automatic int unsigned vlmax = VLENB_H >> vtype_d.vsew;
+                  automatic int unsigned vlmax = VlenbPerHart >> vtype_d.vsew;
                   automatic int unsigned vlmax_cluster = vlmax << num_clusters_i;
                   unique case (vtype_d.vlmul)
                     LMUL_1  : begin 
@@ -1228,7 +1228,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
                     // Execute also if vl == 0
                     ignore_zero_vl_check = 1'b1;
                     // The number of elements depends on the EEW we will consider
-                    vlmax = VLENB_H >> eew_q[insn.varith_type.rs2];
+                    vlmax = VlenbPerHart >> eew_q[insn.varith_type.rs2];
                     // Rescale the maximum vector length depending on how many
                     // registers we should copy (VLMAX = simm[2:0] * VLEN / SEW).
                     unique case (insn.varith_type.rs1[17:15])
@@ -2837,19 +2837,19 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
               // Maximum vector length. VLMAX = nf * VLEN / EW8.
               unique case (insn.vmem_type.nf)
                 3'd0: begin
-                  ara_req_d.vl = VLENB_H << 0;
+                  ara_req_d.vl = VlenbPerHart << 0;
                   ara_req_d.emul = LMUL_1;
                 end
                 3'd1: begin
-                  ara_req_d.vl = VLENB_H << 1;
+                  ara_req_d.vl = VlenbPerHart << 1;
                   ara_req_d.emul = LMUL_2;
                 end
                 3'd3:  begin
-                  ara_req_d.vl = VLENB_H << 2;
+                  ara_req_d.vl = VlenbPerHart << 2;
                   ara_req_d.emul = LMUL_4;
                 end
                 3'd7:  begin
-                  ara_req_d.vl = VLENB_H << 3;
+                  ara_req_d.vl = VlenbPerHart << 3;
                   ara_req_d.emul = LMUL_8;
                 end
                 default: begin
@@ -3023,7 +3023,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
               default:;
             endcase
 
-            // Vector whole register stores are encoded as stores of length VLENB_H, length
+            // Vector whole register stores are encoded as stores of length VLENB, length
             // multiplier LMUL_1 and element width EW8. They overwrite all this decoding.
             if (ara_req_d.op == VSE && insn.vmem_type.rs2 == 5'b01000) begin
               // Execute also if vl == 0
@@ -3033,19 +3033,19 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
               // Maximum vector length. VLMAX = nf * VLEN / EW8.
               unique case (insn.vmem_type.nf)
                 3'd0: begin
-                  ara_req_d.vl = VLENB_H << 0;
+                  ara_req_d.vl = VlenbPerHart << 0;
                   ara_req_d.emul = LMUL_1;
                 end
                 3'd1: begin
-                  ara_req_d.vl = VLENB_H << 1;
+                  ara_req_d.vl = VlenbPerHart << 1;
                   ara_req_d.emul = LMUL_2;
                 end
                 3'd3:  begin
-                  ara_req_d.vl = VLENB_H << 2;
+                  ara_req_d.vl = VlenbPerHart << 2;
                   ara_req_d.emul = LMUL_4;
                 end
                 3'd7:  begin
-                  ara_req_d.vl = VLENB_H << 3;
+                  ara_req_d.vl = VlenbPerHart << 3;
                   ara_req_d.emul = LMUL_8;
                 end
                 default: begin
@@ -3122,7 +3122,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
                   end
                   riscv::CSR_VLENB: begin
                     // Only reads are allowed
-                    if (instr.itype.rs1 == '0) acc_resp_o.result = VLENB_H << num_clusters_i;
+                    if (instr.itype.rs1 == '0) acc_resp_o.result = VlenbPerHart << num_clusters_i;
                     else illegal_insn = 1'b1;
                   end
                   riscv::CSR_VXRM: begin
@@ -3155,7 +3155,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
                   end
                   riscv::CSR_VLENB: begin
                     // Only reads are allowed
-                    if (instr.itype.rs1 == '0) acc_resp_o.result = VLENB_H << num_clusters_i;
+                    if (instr.itype.rs1 == '0) acc_resp_o.result = VlenbPerHart << num_clusters_i;
                     else illegal_insn = 1'b1;
                   end
                   riscv::CSR_VXSAT: begin
@@ -3204,7 +3204,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
                   end
                   riscv::CSR_VLENB: begin
                     // Only reads are allowed
-                    if (instr.itype.rs1 == '0) acc_resp_o.result = VLENB_H << num_clusters_i;
+                    if (instr.itype.rs1 == '0) acc_resp_o.result = VlenbPerHart << num_clusters_i;
                     else illegal_insn = 1'b1;
                   end
                   riscv::CSR_VXSAT: begin
@@ -3234,7 +3234,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
                   end
                   riscv::CSR_VLENB: begin
                     // Only reads are allowed
-                    if (instr.itype.rs1 == '0) acc_resp_o.result = VLENB_H << num_clusters_i;
+                    if (instr.itype.rs1 == '0) acc_resp_o.result = VlenbPerHart << num_clusters_i;
                     else illegal_insn = 1'b1;
                   end
                   riscv::CSR_VXSAT: begin
@@ -3291,7 +3291,9 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
         // Optimization: reshuffle vd only if we are not overwriting the whole vector register!
         reshuffle_req_d = {ara_req_d.use_vs1 && (ara_req_d.eew_vs1    != eew_q[ara_req_d.vs1]) && eew_valid_q[ara_req_d.vs1] && in_lane_op,
                            ara_req_d.use_vs2 && (ara_req_d.eew_vs2    != eew_q[ara_req_d.vs2]) && eew_valid_q[ara_req_d.vs2] && in_lane_op,
-                           ara_req_d.use_vd  && (ara_req_d.vtype.vsew != eew_q[ara_req_d.vd ]) && eew_valid_q[ara_req_d.vd ] && vl_q != (VLENB_H >> ara_req_d.vtype.vsew)};
+                           ara_req_d.use_vd  && (ara_req_d.vtype.vsew != eew_q[ara_req_d.vd ]) &&
+                               eew_valid_q[ara_req_d.vd ] &&
+                               vl_q != (VlenbPerHart >> ara_req_d.vtype.vsew)};
         // TODO: Reshuffling is currently not supported.
         
         // Prepare the information to reshuffle the vector registers during the next cycles
@@ -3383,23 +3385,24 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
       // operation was resolved (to decrement its pending load/store counter)
       // This can collide with the same signal from the vector load/store unit for the same hart,
       // so we must delay the zero_vl acknowledge by 1 cycle
-      acc_resp_o.req_ready  = ~((is_vload & load_complete_q[hart]) | (is_vstore & store_complete_q[hart]));
-      acc_resp_o.resp_valid = ~((is_vload & load_complete_q[hart]) | (is_vstore & store_complete_q[hart]));
+      acc_resp_o.req_ready  = !((is_vload && load_complete_q[hart]) ||
+                                (is_vstore && store_complete_q[hart]));
+      acc_resp_o.resp_valid = !((is_vload && load_complete_q[hart]) ||
+                                (is_vstore && store_complete_q[hart]));
       ara_req_valid_d  = 1'b0;
-      load_zero_vl     = is_vload  & ~load_complete_q[hart];
-      store_zero_vl    = is_vstore & ~store_complete_q[hart];
+      load_zero_vl     = is_vload && !load_complete_q[hart];
+      store_zero_vl    = is_vstore && !store_complete_q[hart];
     end
 
     // Load/store completions, one bit per hart: the (registered) VLSU or illegal-instruction
     // completions, plus the zero-vl completion of the head hart. They never collide on a hart.
-    for (int h = 0; h < NrHosts; h++) begin
-      acc_resp_o.load_complete_h[h]  = load_complete_q[h]  | (load_zero_vl  & hart_oh[h]);
-      acc_resp_o.store_complete_h[h] = store_complete_q[h] | (store_zero_vl & hart_oh[h]);
+    for (int unsigned h = 0; h < NrHosts; h++) begin
+      acc_resp_o.load_complete_h[h]  = load_complete_q[h] || (load_zero_vl && hart_onehot[h]);
+      acc_resp_o.store_complete_h[h] = store_complete_q[h] || (store_zero_vl && hart_onehot[h]);
     end
-    // Legacy fields (consumed directly by a single host)
-    acc_resp_o.load_complete  = load_zero_vl  | (|load_complete_q);
-    acc_resp_o.store_complete = store_zero_vl | (|store_complete_q);
-
+    // Legacy fields, consumed directly by a single host
+    acc_resp_o.load_complete  = load_zero_vl || (load_complete_q != '0);
+    acc_resp_o.store_complete = store_zero_vl || (store_complete_q != '0);
 
     // The token must change at every new instruction
     ara_req_d.token = (ara_req_valid_o && ara_req_ready_i) ? ~ara_req_o.token : ara_req_o.token;

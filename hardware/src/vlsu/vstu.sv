@@ -15,7 +15,7 @@
 
 module vstu import ara_pkg::*; import rvv_pkg::*; #(
     parameter  int  unsigned NrLanes = 0,
-    parameter  int  unsigned NrHosts = 2,
+    parameter  int  unsigned NrHosts = 1,  // Number of harts sharing Ara
     parameter  type          vaddr_t = logic,  // Type used to address vector register file elements
     // AXI Interface parameters
     parameter  int  unsigned AxiDataWidth = 0,
@@ -25,8 +25,7 @@ module vstu import ara_pkg::*; import rvv_pkg::*; #(
     // Dependant parameters. DO NOT CHANGE!
     localparam int           DataWidth    = $bits(elen_t),
     localparam type          strb_t       = logic[DataWidth/8-1:0],
-    localparam type          axi_addr_t   = logic [AxiAddrWidth-1:0],
-    localparam int unsigned HartIdW = (NrHosts > 1) ? $clog2(NrHosts) : 1 // same as in mt_arbiter.sv
+    localparam type          axi_addr_t   = logic [AxiAddrWidth-1:0]
   )(
     input  logic                           clk_i,
     input  logic                           rst_ni,
@@ -40,7 +39,7 @@ module vstu import ara_pkg::*; import rvv_pkg::*; #(
     output logic                           axi_b_ready_o,
     // Interface with the dispatcher
     output logic                           store_pending_o,
-    output logic             [NrHosts-1:0] store_pending_h_o,  // a store of hart h is in flight
+    output logic             [NrHosts-1:0] store_pending_h_o,  // A store of hart h is in flight
     output logic                           store_complete_o,
     // Interface with the main sequencer
     input  pe_req_t                        pe_req_i,
@@ -138,8 +137,9 @@ module vstu import ara_pkg::*; import rvv_pkg::*; #(
     store_pending_h_o = '0;
     for (int unsigned i = 0; i < VInsnQueueDepth; i++) begin
       automatic int unsigned slot = (vinsn_queue_q.commit_pnt + i) % VInsnQueueDepth;
-      if (i < vinsn_queue_q.commit_cnt)
+      if (i < vinsn_queue_q.commit_cnt) begin
         store_pending_h_o[HartIdW'(vinsn_queue_q.vinsn[slot].hart)] = 1'b1;
+      end
     end
   end
 
@@ -174,6 +174,7 @@ module vstu import ara_pkg::*; import rvv_pkg::*; #(
 
   // Interface with the main sequencer
   pe_resp_t pe_resp;
+  // Hart of the committing instruction, for the per-hart store completion
   assign store_complete_hart_o = vinsn_commit.hart;
 
   // Remaining bytes of the current instruction in the issue phase

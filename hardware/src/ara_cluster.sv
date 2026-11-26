@@ -10,7 +10,7 @@
 module ara_cluster import ara_pkg::*; import rvv_pkg::*;  #(
     // RVV Parameters
     parameter  int           unsigned NrLanes      = 0,   // Number of parallel vector lanes per Ara instance
-    parameter  int           unsigned NrHosts      = 2,   // Number of scalar cores for multithreading.
+    parameter  int           unsigned NrHosts      = 1,   // Number of harts sharing AraXL
     parameter  int           unsigned NrClusters   = 0,   // Number of Ara instances
 
     // Support for floating-point data types

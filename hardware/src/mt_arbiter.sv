@@ -1,35 +1,37 @@
-// ---------------------------------------------------------------------------
-// Accelerator arbiter
-// ---------------------------------------------------------------------------
-// NrHosts scalar cores share one vector unit through this arbiter.
+// Description:
+// Accelerator arbiter for multithreading: NrHosts scalar cores share one vector unit.
 //
-// hosts -> vector unit:
+// Hosts to vector unit:
 //   A request is granted round-robin. The winner stays locked until the vector unit accepts it
-//   (req_ready), so a host never sees its request withdrawn. The winner's index is stamped into
-//   acc_req.hart: this is the thread tag that travels with the instruction through Ara.
+//   (req_ready), so a host never sees its request withdrawn. The index of the winner is written
+//   into acc_req.hart: this is the thread tag that travels with the instruction through Ara.
 //
-// vector unit -> hosts (stateless):
+// Vector unit to hosts (stateless):
 //   - Instruction response (resp_valid, result, exception, trans_id): routed with acc_resp.hart,
 //     which the dispatcher echoes from the request it is answering.
 //   - Sideband (load/store complete, store pending, fflags): Ara exports one bit (or flag field)
-//     per hart, so host h simply takes element h. Several harts can be served in the same cycle.
+//     per hart, so host h takes element h. Several harts can be served in the same cycle.
 //   - MMU requests are routed with mmu_hart (Ara does not use the MMU interface today).
 
-module mt_arbiter #(
-    parameter int unsigned NrHosts       = 2,   // must be a power of two
-    parameter type         cva6_to_acc_t = logic,
-    parameter type         acc_to_cva6_t = logic,
-    localparam int unsigned HartIdW      = (NrHosts > 1) ? $clog2(NrHosts) : 1
-  ) (
-    input  logic                       clk_i,
-    input  logic                       rst_ni,
-    input  cva6_to_acc_t [NrHosts-1:0] host_req_i,
-    output acc_to_cva6_t [NrHosts-1:0] host_resp_o,
-    output cva6_to_acc_t               shared_req_o,
-    input  acc_to_cva6_t               shared_resp_i
-  );
+module mt_arbiter import ara_pkg::*; #(
+  parameter int unsigned NrHosts       = 2,  // Number of hosts: a power of two, at least 2
+  parameter type         cva6_to_acc_t = logic,
+  parameter type         acc_to_cva6_t = logic
+) (
+  input  logic                       clk_i,
+  input  logic                       rst_ni,
+  // Interface with the hosts
+  input  cva6_to_acc_t [NrHosts-1:0] host_req_i,
+  output acc_to_cva6_t [NrHosts-1:0] host_resp_o,
+  // Interface with the shared vector unit
+  output cva6_to_acc_t               shared_req_o,
+  input  acc_to_cva6_t               shared_resp_i
+);
 
-  // hosts -> vector unit
+  //////////////////////////
+  // Hosts to vector unit //
+  //////////////////////////
+
   logic         [NrHosts-1:0] arb_req, arb_gnt;
   cva6_to_acc_t [NrHosts-1:0] arb_in;
   cva6_to_acc_t               arb_data;
@@ -44,7 +46,7 @@ module mt_arbiter #(
   // are removed from the arbitrated payload and handled explicitly in p_req.
   always_comb begin : p_arb_in
     arb_in = host_req_i;
-    for (int h = 0; h < NrHosts; h++) begin
+    for (int unsigned h = 0; h < NrHosts; h++) begin
       arb_in[h].acc_req.resp_ready    = 1'b0;
       arb_in[h].acc_req.store_pending = 1'b0;
       arb_in[h].acc_req.acc_cons_en   = 1'b0;
@@ -55,10 +57,10 @@ module mt_arbiter #(
   end
 
   rr_arb_tree #(
-    .NumIn    (NrHosts       ),
-    .DataType (cva6_to_acc_t ),
-    .AxiVldRdy(1'b1          ),
-    .LockIn   (1'b1          )   // winner stays selected until the request is accepted
+    .NumIn    (NrHosts),
+    .DataType (cva6_to_acc_t),
+    .AxiVldRdy(1'b1),
+    .LockIn   (1'b1)  // The winner stays selected until its request is accepted
   ) i_rr_arb (
     .clk_i,
     .rst_ni,
@@ -73,30 +75,31 @@ module mt_arbiter #(
     .idx_o  (arb_idx)
   );
 
-  // Tags coming back from the vector side
+  // Tags coming back from the vector unit
   logic [HartIdW-1:0] resp_hart, mmu_hart;
-  assign resp_hart = HartIdW'(shared_resp_i.acc_resp.hart);      // echo of the request tag
+  assign resp_hart = HartIdW'(shared_resp_i.acc_resp.hart);  // Echo of the request tag
   assign mmu_hart  = HartIdW'(shared_resp_i.acc_mmu_req.mmu_hart);
 
   logic [NrHosts-1:0] resp_sel, mmu_sel;
   for (genvar h = 0; h < NrHosts; h++) begin : gen_sel
     assign resp_sel[h] = (resp_hart == HartIdW'(h));
-    assign mmu_sel[h]  = (mmu_hart  == HartIdW'(h));
+    assign mmu_sel[h]  = (mmu_hart == HartIdW'(h));
   end
 
   always_comb begin : p_req
     shared_req_o                       = arb_data;
     shared_req_o.acc_req.req_valid     = arb_valid;
-    shared_req_o.acc_req.hart          = arb_idx;   // the tag which travels with the instruction
+    // The tag that travels with the instruction
+    shared_req_o.acc_req.hart          = arb_idx;
     // The dispatcher only answers if resp_ready is set, so it must be the ready of the host that
     // the response belongs to. This relies on the dispatcher echoing the hart unconditionally.
     shared_req_o.acc_req.resp_ready    = host_req_i[resp_hart].acc_req.resp_ready;
     // Invalidation is not handled here, but by the axi_inval_filter in each host_system.
     shared_req_o.acc_req.inval_ready   = 1'b0;
-    // Conservative OR over all hosts: a vector load waits for the scalar stores of every host.
+    // Conservative OR over all the hosts: a vector load waits for the scalar stores of every host.
     shared_req_o.acc_req.store_pending = 1'b0;
     shared_req_o.acc_req.acc_cons_en   = 1'b0;
-    for (int h = 0; h < NrHosts; h++) begin
+    for (int unsigned h = 0; h < NrHosts; h++) begin
       shared_req_o.acc_req.store_pending |= host_req_i[h].acc_req.store_pending;
       shared_req_o.acc_req.acc_cons_en   |= host_req_i[h].acc_req.acc_cons_en;
     end
@@ -105,13 +108,16 @@ module mt_arbiter #(
     shared_req_o.acc_mmu_resp          = host_req_i[mmu_hart].acc_mmu_resp;
   end
 
-  // vector unit -> hosts
+  //////////////////////////
+  // Vector unit to hosts //
+  //////////////////////////
+
   always_comb begin : p_resp
-    for (int h = 0; h < NrHosts; h++) begin
-      host_resp_o[h] = shared_resp_i;
+    for (int unsigned h = 0; h < NrHosts; h++) begin
+      host_resp_o[h]                         = shared_resp_i;
       host_resp_o[h].acc_resp.req_ready      = arb_gnt[h];
-      // Instruction response: tag routed
-      host_resp_o[h].acc_resp.resp_valid     = shared_resp_i.acc_resp.resp_valid & resp_sel[h];
+      // Instruction response: routed with the tag
+      host_resp_o[h].acc_resp.resp_valid     = shared_resp_i.acc_resp.resp_valid && resp_sel[h];
       if (!resp_sel[h]) begin
         host_resp_o[h].acc_resp.result    = '0;
         host_resp_o[h].acc_resp.exception = '0;
@@ -123,14 +129,19 @@ module mt_arbiter #(
       host_resp_o[h].acc_resp.store_pending  = shared_resp_i.acc_resp.store_pending_h[h];
       host_resp_o[h].acc_resp.fflags_valid   = shared_resp_i.acc_resp.fflags_valid_h[h];
       host_resp_o[h].acc_resp.fflags         = shared_resp_i.acc_resp.fflags_h[h];
-      // host_system drives its own invalidation interface
+      // Each host_system drives its own invalidation interface
       host_resp_o[h].acc_resp.inval_valid    = 1'b0;
-      if (!mmu_sel[h])
-        host_resp_o[h].acc_mmu_req           = '0;
+      if (!mmu_sel[h]) host_resp_o[h].acc_mmu_req = '0;
     end
   end
 
-  if (NrHosts < 2 || NrHosts != 2**HartIdW)
-    $error("[mt_arbiter] NrHosts must be a power of two and at least 2.");
+  ////////////////
+  // Assertions //
+  ////////////////
+
+  // HartIdW comes from ara_pkg (NR_HOSTS define): it must match NrHosts
+  if (NrHosts < 2 || NrHosts != 2 ** HartIdW) begin : gen_nr_hosts_error
+    $error("[mt_arbiter] NrHosts must be a power of two, at least 2, and equal to NR_HOSTS.");
+  end
 
 endmodule : mt_arbiter

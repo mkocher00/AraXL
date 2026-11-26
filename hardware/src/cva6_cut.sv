@@ -49,19 +49,21 @@ module cva6_cut import ara_pkg::*; import rvv_pkg::*; #(
         logic [63:0]                          inval_addr;
     } cva6_cut_t;
 
-    // Overwrite the sideband fields of `base` with the ones of `sb`
-    function automatic acc_to_cva6_t with_sideband(acc_to_cva6_t base, acc_to_cva6_t sb);
-        with_sideband = base;
-        with_sideband.acc_resp.load_complete    = sb.acc_resp.load_complete;
-        with_sideband.acc_resp.store_complete   = sb.acc_resp.store_complete;
-        with_sideband.acc_resp.store_pending    = sb.acc_resp.store_pending;
-        with_sideband.acc_resp.fflags_valid     = sb.acc_resp.fflags_valid;
-        with_sideband.acc_resp.fflags           = sb.acc_resp.fflags;
-        with_sideband.acc_resp.load_complete_h  = sb.acc_resp.load_complete_h;
-        with_sideband.acc_resp.store_complete_h = sb.acc_resp.store_complete_h;
-        with_sideband.acc_resp.store_pending_h  = sb.acc_resp.store_pending_h;
-        with_sideband.acc_resp.fflags_valid_h   = sb.acc_resp.fflags_valid_h;
-        with_sideband.acc_resp.fflags_h         = sb.acc_resp.fflags_h;
+    // Overwrite the sideband fields of `base` with the ones of `sideband`
+    function automatic acc_to_cva6_t with_sideband(acc_to_cva6_t base, acc_to_cva6_t sideband);
+        acc_to_cva6_t result;
+        result                           = base;
+        result.acc_resp.load_complete    = sideband.acc_resp.load_complete;
+        result.acc_resp.store_complete   = sideband.acc_resp.store_complete;
+        result.acc_resp.store_pending    = sideband.acc_resp.store_pending;
+        result.acc_resp.fflags_valid     = sideband.acc_resp.fflags_valid;
+        result.acc_resp.fflags           = sideband.acc_resp.fflags;
+        result.acc_resp.load_complete_h  = sideband.acc_resp.load_complete_h;
+        result.acc_resp.store_complete_h = sideband.acc_resp.store_complete_h;
+        result.acc_resp.store_pending_h  = sideband.acc_resp.store_pending_h;
+        result.acc_resp.fflags_valid_h   = sideband.acc_resp.fflags_valid_h;
+        result.acc_resp.fflags_h         = sideband.acc_resp.fflags_h;
+        return result;
     endfunction : with_sideband
 
     cva6_cut_t cva6_cuts [NrCuts:0];
