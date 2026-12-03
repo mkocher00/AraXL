@@ -49,7 +49,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     input  logic              [NrHosts-1:0][4:0] fflags_h_i,        // FP exception flags
     input  logic              [NrHosts-1:0]      fflags_valid_h_i,
     // Interface with the Vector Load/Store Unit, one entry per hart
-    output logic                                 core_st_pending_o,
+    output logic              [NrHosts-1:0]      core_st_pending_h_o,
     input  logic              [NrHosts-1:0]      load_complete_h_i,
     input  logic              [NrHosts-1:0]      store_complete_h_i,
     input  logic              [NrHosts-1:0]      store_pending_h_i
@@ -59,7 +59,12 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
 
   `include "common_cells/registers.svh"
 
-  assign core_st_pending_o = acc_req_i.store_pending;
+  // Scalar stores pending in the CVA6 of each hart. A vector memory operation must not overtake
+  // the older scalar stores of its own hart, and only those: the address generator picks the bit
+  // of the instruction's hart. With a single host, there is no arbiter to fill the per-hart
+  // vector, so the legacy bit is used.
+  assign core_st_pending_h_o = (NrHosts > 1) ? acc_req_i.store_pending_h[NrHosts-1:0] :
+                                               NrHosts'(acc_req_i.store_pending);
 
   //////////////////////
   //  Multithreading  //

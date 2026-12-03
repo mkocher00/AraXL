@@ -13,6 +13,10 @@
 //    never collide (several harts can complete or raise flags in the same cycle), so the demux
 //    to the hosts (mt_arbiter) is stateless. The legacy single-bit fields are the OR over all
 //    the harts, and a single host (NrHosts == 1, no arbiter) consumes them directly.
+//  - acc_req.store_pending_h is the scalar store-pending flag of each host, filled by mt_arbiter.
+//    A vector memory operation waits only for the scalar stores of its own hart, so the stores
+//    of one hart do not hold back the vector loads/stores of the others. A single host has no
+//    arbiter to fill it and keeps using acc_req.store_pending.
 
 // Accelerator - CVA6's
 `define CVA6_INTF_TYPEDEF_ACC_REQ(accelerator_req_t, CVA6Cfg, roundmode_e) \
@@ -26,6 +30,7 @@
     logic [CVA6Cfg.TRANS_ID_BITS-1:0] trans_id;                            \
     logic [HartIdW-1:0]               hart;                                \
     logic                             store_pending;                       \
+    logic [(1 << HartIdW)-1:0]        store_pending_h;                     \
     logic                             acc_cons_en;                         \
     logic                             inval_ready;                         \
   } accelerator_req_t;

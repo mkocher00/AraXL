@@ -214,7 +214,7 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
   logic                         ara_resp_valid;
   logic      [NrHosts-1:0]      ara_idle;
   // Interface with the VSTU
-  logic                         core_st_pending;
+  logic      [NrHosts-1:0]      core_st_pending_h;  // Scalar stores pending, per hart
   logic                         load_complete;
   logic                         store_complete;
   logic                         store_pending;
@@ -289,7 +289,7 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     .fflags_h_i        (fflags_h        ),
     .fflags_valid_h_i  (fflags_valid_h  ),
     // Interface with the Vector Load/Store Unit (per-hart)
-    .core_st_pending_o (core_st_pending ),
+    .core_st_pending_h_o(core_st_pending_h),
     .load_complete_h_i (load_complete_h ),
     .store_complete_h_i(store_complete_h),
     .store_pending_h_i (store_pending_h )
@@ -539,7 +539,7 @@ module ara import ara_pkg::*; import rvv_pkg::*; #(
     .idx_completed_o            (idx_completed_o                                       ),
     .idx_completed_sync_i       (idx_completed_sync_i                                  ),
     // Interface with the dispatcher
-    .core_st_pending_i          (core_st_pending                                       ),
+    .core_st_pending_h_i        (core_st_pending_h                                     ),
     .load_complete_hart_o       (load_complete_hart                                    ),
     .store_complete_hart_o      (store_complete_hart                                   ),
     .load_complete_o            (load_complete                                         ),

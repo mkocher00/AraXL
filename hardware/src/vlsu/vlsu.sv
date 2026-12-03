@@ -42,7 +42,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     output logic                    idx_completed_o,
     input  logic                    idx_completed_sync_i,
     // Interface with the dispatcher
-    input  logic                    core_st_pending_i,
+    input  logic      [NrHosts-1:0] core_st_pending_h_i,    // Per-hart pending scalar stores
     output logic                    load_complete_o,
     output logic                    store_complete_o,
     output logic                    store_pending_o,
@@ -160,7 +160,7 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     .idx_completed_o            (idx_completed              ),
     .idx_completed_sync_i       (idx_completed_sync         ),
     // Interface with dispatcher
-    .core_st_pending_i          (core_st_pending_i          ),
+    .core_st_pending_h_i        (core_st_pending_h_i        ),
     // Interface with the sequencer
     .pe_req_i                   (pe_req_i                   ),
     .pe_req_valid_i             (pe_req_valid_i             ),

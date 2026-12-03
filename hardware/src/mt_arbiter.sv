@@ -5,6 +5,8 @@
 //   A request is granted round-robin. The winner stays locked until the vector unit accepts it
 //   (req_ready), so a host never sees its request withdrawn. The index of the winner is written
 //   into acc_req.hart: this is the thread tag that travels with the instruction through Ara.
+//   The scalar store-pending flag of each host is forwarded in acc_req.store_pending_h (one bit
+//   per hart), so that a hart's vector memory operations only wait for its own scalar stores.
 //
 // Vector unit to hosts (stateless):
 //   - Instruction response (resp_valid, result, exception, trans_id): routed with acc_resp.hart,
@@ -47,12 +49,13 @@ module mt_arbiter import ara_pkg::*; #(
   always_comb begin : p_arb_in
     arb_in = host_req_i;
     for (int unsigned h = 0; h < NrHosts; h++) begin
-      arb_in[h].acc_req.resp_ready    = 1'b0;
-      arb_in[h].acc_req.store_pending = 1'b0;
-      arb_in[h].acc_req.acc_cons_en   = 1'b0;
-      arb_in[h].acc_req.inval_ready   = 1'b0;
-      arb_in[h].acc_mmu_en            = 1'b0;
-      arb_in[h].acc_mmu_resp          = '0;
+      arb_in[h].acc_req.resp_ready      = 1'b0;
+      arb_in[h].acc_req.store_pending   = 1'b0;
+      arb_in[h].acc_req.store_pending_h = '0;
+      arb_in[h].acc_req.acc_cons_en     = 1'b0;
+      arb_in[h].acc_req.inval_ready     = 1'b0;
+      arb_in[h].acc_mmu_en              = 1'b0;
+      arb_in[h].acc_mmu_resp            = '0;
     end
   end
 
@@ -96,12 +99,17 @@ module mt_arbiter import ara_pkg::*; #(
     shared_req_o.acc_req.resp_ready    = host_req_i[resp_hart].acc_req.resp_ready;
     // Invalidation is not handled here, but by the axi_inval_filter in each host_system.
     shared_req_o.acc_req.inval_ready   = 1'b0;
-    // Conservative OR over all the hosts: a vector load waits for the scalar stores of every host.
-    shared_req_o.acc_req.store_pending = 1'b0;
-    shared_req_o.acc_req.acc_cons_en   = 1'b0;
+    // Scalar stores pending, one bit per host: the address generator holds a vector memory
+    // operation only while the CVA6 of the same hart has stores pending. With the OR over all the
+    // hosts, one hart's scalar stores stalled the other harts' vector loads, at different times in
+    // each cluster, which let the clusters drift apart. The legacy bit stays the OR.
+    shared_req_o.acc_req.store_pending   = 1'b0;
+    shared_req_o.acc_req.store_pending_h = '0;
+    shared_req_o.acc_req.acc_cons_en     = 1'b0;
     for (int unsigned h = 0; h < NrHosts; h++) begin
-      shared_req_o.acc_req.store_pending |= host_req_i[h].acc_req.store_pending;
-      shared_req_o.acc_req.acc_cons_en   |= host_req_i[h].acc_req.acc_cons_en;
+      shared_req_o.acc_req.store_pending      |= host_req_i[h].acc_req.store_pending;
+      shared_req_o.acc_req.store_pending_h[h]  = host_req_i[h].acc_req.store_pending;
+      shared_req_o.acc_req.acc_cons_en        |= host_req_i[h].acc_req.acc_cons_en;
     end
     // MMU: the host whose memory instruction is currently being translated.
     shared_req_o.acc_mmu_en            = host_req_i[mmu_hart].acc_mmu_en;

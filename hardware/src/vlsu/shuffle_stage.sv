@@ -190,6 +190,9 @@ logic rd_full, wr_full;
 assign rd_full = (rd_cnt_q == NumTrackers);
 assign wr_full = (wr_cnt_q == NumTrackers);
 
+// Write datapath switch, see stall_wr_req below
+logic stall_wr_req;
+
 logic [$clog2(NrLanes):0] lane_ar_d, lane_ar_q;
 logic [$clog2(NrLanes):0] lane_aw_d, lane_aw_q;
 logic [$clog2(NrLanes):0] lane_w_d, lane_w_q;
@@ -229,7 +232,8 @@ always_comb begin
 
   for (int c=0; c<NrClusters; c++) begin
     wr_cluster_status_completed[c] = (wr_cnt_q > 0) && (wr_tracker_q[wr_issue_pnt_q[0]].vl[c] == '0);
-    if (wr_cluster_status_completed[c] & axi_req_i[0].w_valid) begin
+    // No dummy packet either while new write data is held back (stall_wr_req)
+    if (wr_cluster_status_completed[c] & axi_req_i[0].w_valid & !stall_wr_req) begin
       // Fake handshake for all completed clusters for 1 more cycle
       // say not ready to upstream, send a dummy packet for the completed cluster downstream
       axi_wr_shuffle_ready[c] = 1'b0;
@@ -399,6 +403,32 @@ ara_op_e wr_op;
 assign wr_datapath = wr_tracker_q[wr_issue_pnt_q[0]].datapath;
 assign wr_op = wr_tracker_q[wr_issue_pnt_q[0]].op;
 
+// Switching between write datapaths (like stall_rd_resp for the read responses).
+// A unit-stride store on the SHUFFLE datapath (element width below 64 bit) goes through the
+// NumStages-deep pipeline, and the stage pointers advance one stage at a time with its last beat.
+// A store on the BUFFER datapath (64 bit) and an indexed/strided store bypass the pipeline, and
+// all the stage pointers advance together when they complete. wr_datapath / wr_op belong to the
+// store at the first stage: they steer the input demuxes and the bookkeeping. The output muxes
+// must follow the store at the last stage instead (wr_datapath_out / wr_op_out), whose beats may
+// still be in the pipeline. Otherwise, when a SHUFFLE store is followed by a store that bypasses
+// the pipeline, the output switches as soon as the last beat enters the pipeline, the beats still
+// inside are stuck, and memory completes the burst with the next store's data (all later stores
+// are shifted). So no new write data is taken while the last stage still drains a SHUFFLE store
+// and the first stage already holds a store that bypasses the pipeline. This happens when stores
+// of different element widths follow each other closely, e.g. the stores of two harts in
+// multithreading.
+datapath_t wr_datapath_out;
+ara_op_e   wr_op_out;
+logic      wr_first_in_pipe, wr_last_in_pipe;
+
+always_comb begin : p_wr_datapath_switch
+  wr_datapath_out  = wr_tracker_q[wr_issue_pnt_q[NumStages-1]].datapath;
+  wr_op_out        = wr_tracker_q[wr_issue_pnt_q[NumStages-1]].op;
+  wr_first_in_pipe = (wr_datapath == SHUFFLE) && !(wr_op inside {VSXE, VSSE});
+  wr_last_in_pipe  = (wr_datapath_out == SHUFFLE) && !(wr_op_out inside {VSXE, VSSE});
+  stall_wr_req     = wr_last_in_pipe && !wr_first_in_pipe && (wr_cnt_q > 1);
+end
+
 cluster_bitmask_t rd_cluster_completed_d, rd_cluster_completed_q;
 logic [NumBuffers-1:0] rd_buffer_completed_d, rd_buffer_completed_q;
 
@@ -411,17 +441,21 @@ vlen_cluster_t vl_idx_cluster_d, vl_idx_cluster_q;
 cluster_bitmask_t axi_req_unit_stride_ready, axi_req_unit_stride_valid;
 cluster_bitmask_t axi_wr_unit_stride_ready, axi_wr_unit_stride_valid;
 cluster_bitmask_t axi_wr_indexed_ready, axi_wr_indexed_valid;
+cluster_bitmask_t axi_wr_in_ready;
 
 for (genvar c=0; c<NrClusters; c++) begin
+  // While stall_wr_req, hold back the write data: gate the valid towards the datapaths and the
+  // ready towards the cluster (stream_demux passes the ready through regardless of the valid)
   stream_demux #(
     .N_OUP(2)
   ) i_demux_indexed_wr (
-    .inp_valid_i   (axi_req_i[c].w_valid                                  ),
-    .inp_ready_o   (axi_resp_o[c].w_ready                                 ),
+    .inp_valid_i   (axi_req_i[c].w_valid & !stall_wr_req                  ),
+    .inp_ready_o   (axi_wr_in_ready[c]                                    ),
     .oup_sel_i     (wr_op inside {VSXE, VSSE} ? 1'b0 : 1'b1               ),
     .oup_valid_o   ({axi_wr_unit_stride_valid[c], axi_wr_indexed_valid[c]}),
     .oup_ready_i   ({axi_wr_unit_stride_ready[c], axi_wr_indexed_ready[c]})
   );
+  assign axi_resp_o[c].w_ready = axi_wr_in_ready[c] & !stall_wr_req;
 
   stream_demux #(
     .N_OUP(NUM_DATAPATHS)
@@ -489,7 +523,8 @@ for (genvar c=0; c<NrClusters; c++) begin
     .inp_data_i    ({wr_buf_data_o[c], w_data_out[NumStages-1][c]}),
     .inp_ready_o   ({wr_buf_ready_o[c], w_ready_shuffle[c]}       ),
     .inp_valid_i   ({wr_buf_data_valid[c], w_valid[NumStages-1]}  ),
-    .inp_sel_i     (wr_datapath                                   ),
+    // Output side: the store at the last stage, see p_wr_datapath_switch
+    .inp_sel_i     (wr_datapath_out                               ),
     .oup_ready_i   (axi_req_unit_stride_ready[c]                  ),
     .oup_valid_o   (axi_req_unit_stride_valid[c]                  ),
     .oup_data_o    (axi_req_unit_stride_o[c]                      )
@@ -502,7 +537,8 @@ for (genvar c=0; c<NrClusters; c++) begin
     .inp_data_i    ({axi_req_unit_stride_o[c], axi_req_i[c].w}             ),
     .inp_ready_o   ({axi_req_unit_stride_ready[c], axi_wr_indexed_ready[c]}),
     .inp_valid_i   ({axi_req_unit_stride_valid[c], axi_wr_indexed_valid[c]}),
-    .inp_sel_i     (wr_op inside {VSXE, VSSE} ? 1'b0 : 1'b1                ),
+    // Output side: the store at the last stage, see p_wr_datapath_switch
+    .inp_sel_i     (wr_op_out inside {VSXE, VSSE} ? 1'b0 : 1'b1            ),
     .oup_ready_i   (axi_resp_i[c].w_ready                                  ),
     .oup_valid_o   (axi_req_o[c].w_valid                                   ),
     .oup_data_o    (axi_req_o[c].w                                         )

@@ -38,7 +38,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
     output logic                           idx_completed_o,
     input  logic                           idx_completed_sync_i,       
     // Interace with the dispatcher
-    input  logic                           core_st_pending_i,
+    input  logic     [NrHosts-1:0]         core_st_pending_h_i,  // Scalar stores pending, per hart
     // Interface with the main sequencer
     input  pe_req_t                        pe_req_i,
     input  logic                           pe_req_valid_i,
@@ -505,6 +505,15 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
   assign cluster_metadata_o.use_eew1 = axi_addrgen_q.use_eew1;
   assign cluster_metadata_o.op = pe_req_q.op;
 
+  // A vector memory operation must not overtake the older scalar stores of its own hart, so the
+  // AXI requests wait while that hart's CVA6 has stores pending. Only that hart counts: another
+  // hart's stores would stall the request for nothing, and at different times in each cluster.
+  // The new request (addrgen_req) and the one being processed (axi_addrgen_q) can belong to
+  // different harts.
+  logic core_st_pending_new, core_st_pending_cur;
+  assign core_st_pending_new = core_st_pending_h_i[addrgen_req.hart];
+  assign core_st_pending_cur = core_st_pending_h_i[axi_addrgen_q.hart];
+
   always_comb begin: axi_addrgen
     // Maintain state
     axi_addrgen_state_d = axi_addrgen_state_q;
@@ -547,7 +556,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
       AXI_ADDRGEN_IDLE: begin
         if (addrgen_req_valid) begin
           axi_addrgen_d       = addrgen_req;
-          axi_addrgen_state_d = core_st_pending_i ? AXI_ADDRGEN_WAITING : AXI_ADDRGEN_REQUESTING;
+          axi_addrgen_state_d = core_st_pending_new ? AXI_ADDRGEN_WAITING : AXI_ADDRGEN_REQUESTING;
 
           // In case of a misaligned store, reduce the effective width of the AXI transaction,
           // since the store unit does not support misalignments between the AXI bus and the lanes
@@ -569,7 +578,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
         end
       end
       AXI_ADDRGEN_MISALIGNED: begin
-        axi_addrgen_state_d = core_st_pending_i ? AXI_ADDRGEN_WAITING : AXI_ADDRGEN_REQUESTING;
+        axi_addrgen_state_d = core_st_pending_cur ? AXI_ADDRGEN_WAITING : AXI_ADDRGEN_REQUESTING;
 
         // The start address is found by aligning the original request address by the width of
         // the memory interface.
@@ -593,7 +602,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
         end
       end
       AXI_ADDRGEN_WAITING: begin
-        if (!core_st_pending_i)
+        if (!core_st_pending_cur)
           axi_addrgen_state_d = AXI_ADDRGEN_REQUESTING;
       end
       AXI_ADDRGEN_REQUESTING : begin

@@ -36,6 +36,8 @@ module cva6_cut import ara_pkg::*; import rvv_pkg::*; #(
         logic                                 resp_ready;
         logic                                 acc_cons_en;
         logic                                 store_pending_req;
+        // Scalar store-pending flag per hart: a level, registered every cycle like the one above
+        logic [(1 << HartIdW)-1:0]            store_pending_h_req;
         logic                                 inval_ready;
         //// Response signals
         logic                                 req_ready;
@@ -121,6 +123,8 @@ module cva6_cut import ara_pkg::*; import rvv_pkg::*; #(
 
         `FF(cva6_cuts[cut+1].acc_cons_en       , cva6_cuts[cut].acc_cons_en       , '0, clk_i, rst_ni);
         `FF(cva6_cuts[cut+1].store_pending_req , cva6_cuts[cut].store_pending_req , '0, clk_i, rst_ni);
+        `FF(cva6_cuts[cut+1].store_pending_h_req, cva6_cuts[cut].store_pending_h_req, '0,
+            clk_i, rst_ni);
     end
 
     always_comb begin
@@ -138,6 +142,7 @@ module cva6_cut import ara_pkg::*; import rvv_pkg::*; #(
         acc_req_o.acc_req.resp_ready      = cva6_cuts[NrCuts].resp_ready;
         acc_req_o.acc_req.inval_ready     = cva6_cuts[NrCuts].inval_ready;
         acc_req_o.acc_req.store_pending   = cva6_cuts[NrCuts].store_pending_req;
+        acc_req_o.acc_req.store_pending_h = cva6_cuts[NrCuts].store_pending_h_req;
         acc_req_o.acc_req.acc_cons_en     = cva6_cuts[NrCuts].acc_cons_en;
     end
 
@@ -156,6 +161,7 @@ module cva6_cut import ara_pkg::*; import rvv_pkg::*; #(
         cva6_cuts[0].resp_ready         = acc_req_i.acc_req.resp_ready;
         cva6_cuts[0].inval_ready        = acc_req_i.acc_req.inval_ready;
         cva6_cuts[0].store_pending_req  = acc_req_i.acc_req.store_pending;
+        cva6_cuts[0].store_pending_h_req = acc_req_i.acc_req.store_pending_h;
         cva6_cuts[0].acc_cons_en        = acc_req_i.acc_req.acc_cons_en;
     end
 

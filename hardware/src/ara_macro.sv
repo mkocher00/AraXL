@@ -120,6 +120,8 @@ module ara_macro import ara_pkg::*; import rvv_pkg::*; #(
   logic                                 resp_ready;
   logic                                 acc_cons_en;
   logic                                 store_pending_req;
+  // Scalar store-pending flag of each hart: a level, registered every cycle like the one above
+  logic [(1 << HartIdW)-1:0]            store_pending_h_req;
   logic                                 inval_ready;
   //// Response signals
   logic                                 req_ready;
@@ -194,6 +196,7 @@ module ara_macro import ara_pkg::*; import rvv_pkg::*; #(
   `FF(sideband, acc_resp, '0, clk_i, rst_ni);
   `FF(acc_cons_en, acc_req_i.acc_req.acc_cons_en, '0, clk_i, rst_ni);
   `FF(store_pending_req, acc_req_i.acc_req.store_pending, '0, clk_i, rst_ni);
+  `FF(store_pending_h_req, acc_req_i.acc_req.store_pending_h, '0, clk_i, rst_ni);
 
   always_comb begin
     //// Resp to CVA6
@@ -223,6 +226,7 @@ module ara_macro import ara_pkg::*; import rvv_pkg::*; #(
     acc_req_o.acc_req.resp_ready = resp_ready;
     acc_req_o.acc_req.inval_ready = inval_ready;
     acc_req_o.acc_req.store_pending = store_pending_req;
+    acc_req_o.acc_req.store_pending_h = store_pending_h_req;
     acc_req_o.acc_req.acc_cons_en = acc_cons_en;
 
   end

@@ -51,6 +51,12 @@ else:
 dtype = np.float64
 # dtype = np.float32
 
+# Fixed seed: every build generates the same matrices, so runs of the same size are reproducible
+# and binaries built separately (e.g. single-hart and multi-program) work on identical data.
+SEED = 0
+rand.seed(SEED)
+np.random.seed(SEED)
+
 # Matrices and results
 A = np.random.rand(M, N).astype(dtype)
 B = np.random.rand(N, P).astype(dtype)
